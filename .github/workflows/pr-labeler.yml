@@ -24,8 +24,28 @@ jobs:
         run: |
           set -euo pipefail
 
+          gh_retry() {
+            local attempt=1 output status
+            while (( attempt <= 3 )); do
+              if output=$(gh "$@" 2>&1); then
+                printf '%s\n' "$output"
+                return 0
+              else
+                status=$?
+              fi
+
+              printf '%s\n' "$output" >&2
+              if (( attempt == 3 )) || [[ ! "$output" =~ (^|[^0-9])(408|429|5[0-9]{2})([^0-9]|$) ]]; then
+                return "$status"
+              fi
+
+              sleep "$((attempt * 2))"
+              ((attempt++))
+            done
+          }
+
           # WOCS label is mandatory
-          gh pr edit "$PR" --repo "$REPO" \
+          gh_retry pr edit "$PR" --repo "$REPO" \
             --add-label "wocs"
 
           # Extract linked issue number
@@ -41,13 +61,13 @@ jobs:
 
           echo "Linked issue: #$ISSUE"
 
-          ISSUE_DATA=$(gh api "repos/$REPO/issues/$ISSUE")
+          ISSUE_DATA=$(gh_retry api "repos/$REPO/issues/$ISSUE")
 
           # Read all labels attached to the linked issue
           LABELS=$(echo "$ISSUE_DATA" | jq -r '[.labels[].name] | join(",")')
 
           if [[ -n "$LABELS" ]]; then
-            gh pr edit "$PR" --repo "$REPO" \
+            gh_retry pr edit "$PR" --repo "$REPO" \
               --add-label "$LABELS"
 
             echo "Applied issue labels: $LABELS"

@@ -157,6 +157,7 @@ export async function POST(req: NextRequest) {
 
     realtimeClient.updateSession({
       instructions: existingAgent.instructions,
+      voice: existingAgent.voice || "alloy",
     });
   } else if (eventType === "call.session_participant_left") {
     const event = payload as CallSessionParticipantLeftEvent;

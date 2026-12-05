@@ -53,7 +53,7 @@ export const AgentIdView = ({ agentId }: Props) => {
 
   const [RemoveConfirmation, confirmRemove] = useConfirm(
     "Are you sure?",
-    `The following action will remove ${data.meetingCount} associated meetings`
+    `This will delete ${data.meetingCount} associated meetings. Agents with active or processing meetings cannot be deleted.`
   );
 
   const handleRemoveAgent = async () => {

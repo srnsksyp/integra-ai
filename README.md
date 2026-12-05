@@ -27,28 +27,22 @@ These agents assist users during meetings with real-time responses, generate pos
 - **Authentication:** Better Auth
 - **Deployment:** Vercel
 
-## 📁 Project Structure (Short)
+## 📁 Project Structure
 
 ```text
-components.json
-drizzle.config.ts
-eslint.config.mjs
-next-env.d.ts
-next.config.ts
-package.json
-postcss.config.mjs
-tsconfig.json
-public/
 src/
-  app/          # Next.js app router pages
-  components/   # Reusable UI components
-  db/           # Database configuration and schema
-  hooks/        # Custom React hooks
-  inngest/      # Background job functions
-  lib/          # Utility libraries
-  modules/      # Feature-specific modules (agents, auth, etc.)
-  trpc/         # tRPC API routes and client
+  app/          # App Router pages, layouts, and API routes
+  components/   # Shared application components and UI primitives
+  db/           # Drizzle client and PostgreSQL schema
+  hooks/        # Shared React hooks
+  inngest/      # Inngest client and background functions
+  lib/          # Authentication, Stream clients, and shared utilities
+  modules/      # Feature modules: agents, auth, call, dashboard, home, meetings
+  trpc/         # tRPC initialization, routers, server and browser clients
 ```
+
+For the implemented module layout, request flows, integrations, and diagrams,
+see the **[Project Architecture and Module Layout](docs/architecture.md)** guide.
 
 ## ⚙️ Environment Variables
 
@@ -202,4 +196,5 @@ For `dev:webhook` to work, configure your own ngrok static domain in the `dev:we
 - **Post-Meeting Automation:** Stream lifecycle events trigger Inngest processing for transcripts, summaries, and related tasks.
 - **Storage:** Meeting data, transcripts, and recordings are stored by the application's backend.
 - **Stream Integration Guide:** See [Stream Video and Chat SDK Integration](docs/stream-integration.md) for credentials, tokens, providers, webhooks, and local setup.
-- **Architecture Guide:** See [Live AI Agent and OpenAI Realtime Architecture](CONTRIBUTING.md#live-ai-agent-and-openai-realtime-architecture) in the contributor guide.
+- **Architecture Guide:** See [Project Architecture and Module Layout](docs/architecture.md).
+- **Live-agent details:** See [Live AI Agent and OpenAI Realtime Architecture](CONTRIBUTING.md#live-ai-agent-and-openai-realtime-architecture) in the contributor guide.

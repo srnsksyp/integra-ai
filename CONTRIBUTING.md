@@ -10,6 +10,7 @@ Integra.AI is an AI-powered video meeting platform. It combines real-time video 
 - [Before you start](#before-you-start)
 - [Finding an issue](#finding-an-issue)
 - [Set up the project](#set-up-the-project)
+- [Project Architecture and Module Layout](#project-architecture-and-module-layout)
 - [Stream Webhook & Local Tunneling Setup](#stream-webhook--local-tunneling-setup)
 - [Meeting Event and Summary Processing Lifecycle](#meeting-event-and-summary-processing-lifecycle)
 - [Development guidelines](#development-guidelines)
@@ -149,6 +150,14 @@ npm run db:studio
 ```
 
 Use database commands only when your assigned task requires them. Be careful to use a development database—not production data.
+
+## Project Architecture and Module Layout
+
+Read the [Project Architecture and Module Layout](docs/architecture.md) guide
+when locating code, adding a feature module, or changing tRPC, authentication,
+database, Stream, webhook, or Inngest behavior. It documents the current source
+structure and end-to-end flows, and distinguishes implemented patterns from
+recommended conventions for new work.
 
 ## Stream Webhook & Local Tunneling Setup
 

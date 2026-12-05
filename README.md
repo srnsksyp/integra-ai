@@ -50,6 +50,9 @@ src/
   trpc/         # tRPC API routes and client
 ```
 
+For procedure inputs, authorization, return shapes, errors, and client examples,
+see the [tRPC API Reference](docs/trpc-api-reference.md).
+
 ## ⚙️ Environment Variables
 
 The repository includes an [`env.example`](env.example) template in the project root. Copy it to `.env.local`:

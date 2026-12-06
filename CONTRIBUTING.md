@@ -617,3 +617,31 @@ AI coding tools may be used as assistance, but contributors remain responsible f
 - For sensitive conduct concerns, follow the private reporting guidance in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md); do not post private or personal information in a public issue.
 
 Thank you for helping make Integra.AI better!
+
+
+---
+
+## Database Architecture & Drizzle ORM
+
+Integra.AI uses **Drizzle ORM** with **PostgreSQL (Neon)**, defined in `src/db/schema.ts` and configured in `drizzle.config.ts`.
+
+### Entity-Relationship Overview
+
+- **`user`**: Core user account table (primary key `id`). Owns `session`, `account`, `agents`, and `meetings` records.
+- **`session`**: Active user sessions referencing `user.id` (`onDelete: "cascade"`).
+- **`account`**: Auth provider and credential records referencing `user.id` (`onDelete: "cascade"`).
+- **`verification`**: Email and token verification records.
+- **`agents`**: AI agent configurations owned by a user (`userId` -> `user.id`, `onDelete: "cascade"`) and referenced by `meetings`.
+- **`meetings`**: Meeting sessions owned by a user (`userId` -> `user.id`, `onDelete: "cascade"`) and linked to an agent (`agentId` -> `agents.id`, `onDelete: "cascade"`), using the `meetingStatus` enum (`upcoming`, `active`, `completed`, `processing`, `cancelled`).
+
+### Key Constraints, Defaults & Enum Types
+
+- **Primary Keys & IDs**: String primary keys (including `nanoid()` defaults where configured in `src/db/schema.ts`) and `createdAt` / `updatedAt` timestamps.
+- **`meetingStatus` Enum**: Tracks lifecycle states: `upcoming`, `active`, `completed`, `processing`, `cancelled`.
+- **Cascade Deletions (`onDelete: "cascade"`)**: Deleting a `user` cascades to `session`, `account`, `agents`, and `meetings`; deleting an `agent` cascades to its associated `meetings`.
+
+### Drizzle ORM Workflow & Neon Branching
+
+- **Synchronize Schema**: `npm run db:push` pushes `src/db/schema.ts` changes to the PostgreSQL database configured in `DATABASE_URL`.
+- **Visual Inspection**: `npm run db:studio` launches Drizzle Studio to browse tables, relations, and records.
+- **Remote Neon Branching**: Set `DATABASE_URL` to an isolated Neon branch before running `npm run db:push` so schema experiments do not affect production data.

@@ -196,6 +196,14 @@ For `dev:webhook` to work, configure your own ngrok static domain in the `dev:we
 
 ## 🧠 How It Works
 
+ docs/database-schema-drizzle-guide
+- AI Agent Creation: User creates an AI agent and defines its role.
+- Video Meeting: Stream SDK handles real-time video/audio.
+- Realtime AI: OpenAI Realtime API processes conversation live.
+- Automation: Inngest triggers post-meeting tasks (summaries, insights, etc.).
+- Storage: All data and transcripts are saved securely in the database.
+See [CONTRIBUTING.md](CONTRIBUTING.md#database-architecture--drizzle-orm), `drizzle.config.ts`, and `src/db/schema.ts` for the full schema reference, cascade deletion rules, `meetingStatus` enum values, and Drizzle/Neon workflow.
+
 - **AI Agent Creation:** Users create an agent and define its role and instructions.
 - **Video Meeting:** Stream Video provides the real-time meeting and participant infrastructure.
 - **Live AI Agent:** When a meeting starts, the Stream webhook reaches `/api/webhook`. The handler loads the meeting's agent, connects it through `streamVideo.video.connectOpenAi`, and applies its saved instructions with `updateSession`.
@@ -203,3 +211,4 @@ For `dev:webhook` to work, configure your own ngrok static domain in the `dev:we
 - **Storage:** Meeting data, transcripts, and recordings are stored by the application's backend.
 - **Stream Integration Guide:** See [Stream Video and Chat SDK Integration](docs/stream-integration.md) for credentials, tokens, providers, webhooks, and local setup.
 - **Architecture Guide:** See [Live AI Agent and OpenAI Realtime Architecture](CONTRIBUTING.md#live-ai-agent-and-openai-realtime-architecture) in the contributor guide.
+ main

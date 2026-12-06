@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import Link from "next/link";
 import { format } from "date-fns";
@@ -37,7 +37,7 @@ const statusColorMap = {
 export const columns: ColumnDef<MeetingGetMany[number]>[] = [
   {
     accessorKey: "name",
-    header: "Meeing Name",
+    header: "Meeting Name",
     cell: ({ row }) => (
       <div className="flex flex-col gap-y-1">
         <span className="font-semibold capitalize">{row.original.name}</span>
@@ -95,7 +95,7 @@ export const columns: ColumnDef<MeetingGetMany[number]>[] = [
   },
   {
     accessorKey: "duration",
-    header: "duration",
+    header: "Duration",
     cell: ({ row }) => (
       <Badge variant="outline" className="capitalize [&>svg]:size-4 flex items-center gap-x-2">
         <ClockFadingIcon className="text-blue-700" />
@@ -104,3 +104,5 @@ export const columns: ColumnDef<MeetingGetMany[number]>[] = [
     )
   }
 ];
+
+

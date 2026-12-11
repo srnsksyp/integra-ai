@@ -19,6 +19,7 @@ import { streamVideo } from "@/lib/stream-video";
 import { inngest } from "@/inngest/client";
 import { generateAvatarUri } from "@/lib/avatar";
 import { streamChat } from "@/lib/stream-chat";
+import { shouldEndCallAfterParticipantLeft } from "@/modules/call/server/participant-left";
 import type { StreamTranscriptItem } from "@/modules/meetings/types";
 
 const openaiClient = new OpenAI({ apiKey: process.env.OPENAI_API_KEY! });
@@ -167,8 +168,27 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Missing meetingId" }, { status: 400 });
     }
 
+    // One person leaving must not end the meeting for everyone else.
+    // Only end the call once no human is left, so the AI agent does not keep
+    // an empty call open. `call.session_ended` then moves the meeting on.
     const call = streamVideo.video.call("default", meetingId);
-    await call.end();
+    const [{ call: callDetails }, [existingMeeting]] = await Promise.all([
+      call.get(),
+      db
+        .select({ agentId: meetings.agentId })
+        .from(meetings)
+        .where(eq(meetings.id, meetingId)),
+    ]);
+
+    const shouldEndCall = shouldEndCallAfterParticipantLeft({
+      participants: callDetails.session?.participants,
+      leftUserSessionId: event.participant.user_session_id,
+      agentUserId: existingMeeting?.agentId,
+    });
+
+    if (shouldEndCall) {
+      await call.end();
+    }
   } else if (eventType === "call.session_ended") {
     const event = payload as CallEndedEvent;
     const meetingId = event.call.custom?.meetingId;

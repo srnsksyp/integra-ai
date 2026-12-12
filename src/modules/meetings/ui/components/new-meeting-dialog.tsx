@@ -6,9 +6,14 @@ import { useRouter } from "next/navigation";
 interface NewMeetingDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  defaultAgentId?: string;
 }
 
-export const NewMeetingDialog = ({ open, onOpenChange }: NewMeetingDialogProps) => {
+export const NewMeetingDialog = ({
+  open,
+  onOpenChange,
+  defaultAgentId,
+}: NewMeetingDialogProps) => {
   const router = useRouter();
   return (
     <ResponsiveDialog
@@ -17,11 +22,13 @@ export const NewMeetingDialog = ({ open, onOpenChange }: NewMeetingDialogProps) 
       open={open}
       onOpenChange={onOpenChange}
     >
-      <MeetingForm onSuccess={(id) => {
-        onOpenChange(false);
-        router.push(`/meetings/${id}`);
-      }}
-      onCancel={() => onOpenChange(false)}
+      <MeetingForm
+        defaultAgentId={defaultAgentId}
+        onSuccess={(id) => {
+          onOpenChange(false);
+          router.push(`/meetings/${id}`);
+        }}
+        onCancel={() => onOpenChange(false)}
       />
     </ResponsiveDialog>
   );

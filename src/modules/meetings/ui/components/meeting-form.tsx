@@ -31,12 +31,14 @@ interface MeetingFormProps {
   onSuccess?: (id?: string) => void;
   onCancel?: () => void;
   initialValues?: MeetingGetOne;
+  defaultAgentId?: string;
 }
 
 export const MeetingForm = ({
   onSuccess,
   onCancel,
   initialValues,
+  defaultAgentId,
 }: MeetingFormProps) => {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
@@ -94,7 +96,7 @@ export const MeetingForm = ({
     resolver: zodResolver(meetingsInsertSchema),
     defaultValues: {
       name: initialValues?.name ?? "",
-      agentId: initialValues?.agentId ?? "",
+      agentId: initialValues?.agentId ?? defaultAgentId ?? "",
       agenda: initialValues?.agenda ?? "",
     },
   });

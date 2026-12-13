@@ -1,15 +1,23 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, lt } from "drizzle-orm";
 import JSONL from "jsonl-parse-stringify";
 import { createAgent, openai, TextMessage } from "@inngest/agent-kit";
 
 import { db } from "@/db";
 import { agents, meetings, user } from "@/db/schema";
 import { inngest } from "@/inngest/client";
+import {
+  decideStaleActiveAction,
+  decideStaleProcessingAction,
+  STALE_ACTIVE_THRESHOLD_MS,
+  STALE_PROCESSING_THRESHOLD_MS,
+  SUMMARY_FAILURE_MESSAGE,
+} from "@/inngest/stale-recovery";
+import { streamVideo } from "@/lib/stream-video";
 
 import { StreamTranscriptItem } from "@/modules/meetings/types";
 import { buildMeetingAgentInstructions } from "@/modules/meetings/utils/build-meeting-agent-instructions";
 
-export const SUMMARY_FAILURE_MESSAGE = "Summary generation failed. Please retry.";
+export { SUMMARY_FAILURE_MESSAGE };
 
 const summarizerInstructions = `
         You are an expert summarizer. You write readable, concise, simple content. You are given a transcript of a meeting and you need to summarize it.
@@ -159,5 +167,166 @@ export const meetingsProcessing = inngest.createFunction(
           )
         );
     });
+  }
+);
+
+export const reconcileStaleMeetings = inngest.createFunction(
+  { id: "meetings/reconcile-stale" },
+  { cron: "*/15 * * * *" },
+  async ({ step }) => {
+    const now = new Date();
+    const activeCutoff = new Date(now.getTime() - STALE_ACTIVE_THRESHOLD_MS);
+    const processingCutoff = new Date(
+      now.getTime() - STALE_PROCESSING_THRESHOLD_MS
+    );
+
+    const staleActiveCandidates = await step.run(
+      "find-stale-active-meetings",
+      async () => {
+        return db
+          .select({
+            id: meetings.id,
+            startedAt: meetings.startedAt,
+            updatedAt: meetings.updatedAt,
+            transcriptUrl: meetings.transcriptUrl,
+          })
+          .from(meetings)
+          .where(
+            and(
+              eq(meetings.status, "active"),
+              lt(meetings.updatedAt, activeCutoff)
+            )
+          );
+      }
+    );
+
+    let reconciledActive = 0;
+    for (const meeting of staleActiveCandidates) {
+      const callState = await step.run(
+        `check-stream-call-${meeting.id}`,
+        async () => {
+          try {
+            const response = await streamVideo.video
+              .call("default", meeting.id)
+              .get();
+            const endedAt = response?.call?.ended_at ?? null;
+            const participants = response?.call?.session?.participants ?? [];
+            return {
+              callEnded: Boolean(endedAt),
+              activeParticipants: Array.isArray(participants)
+                ? participants.length
+                : 0,
+            };
+          } catch {
+            return { callEnded: true, activeParticipants: 0 };
+          }
+        }
+      );
+
+      const decision = decideStaleActiveAction({
+        startedAt: meeting.startedAt,
+        updatedAt: meeting.updatedAt,
+        transcriptUrl: meeting.transcriptUrl,
+        callEnded: callState.callEnded,
+        activeParticipants: callState.activeParticipants,
+        now,
+      });
+
+      if (decision.action === "transition_processing") {
+        await step.run(`reconcile-active-processing-${meeting.id}`, async () => {
+          await db
+            .update(meetings)
+            .set({ status: "processing", endedAt: now, updatedAt: now })
+            .where(
+              and(eq(meetings.id, meeting.id), eq(meetings.status, "active"))
+            );
+        });
+        reconciledActive += 1;
+      } else if (decision.action === "cancel") {
+        await step.run(`reconcile-active-cancel-${meeting.id}`, async () => {
+          await db
+            .update(meetings)
+            .set({
+              status: "cancelled",
+              summary: decision.summary,
+              endedAt: now,
+              updatedAt: now,
+            })
+            .where(
+              and(eq(meetings.id, meeting.id), eq(meetings.status, "active"))
+            );
+        });
+        reconciledActive += 1;
+      }
+    }
+
+    const staleProcessingCandidates = await step.run(
+      "find-stale-processing-meetings",
+      async () => {
+        return db
+          .select({
+            id: meetings.id,
+            endedAt: meetings.endedAt,
+            updatedAt: meetings.updatedAt,
+            transcriptUrl: meetings.transcriptUrl,
+            summary: meetings.summary,
+          })
+          .from(meetings)
+          .where(
+            and(
+              eq(meetings.status, "processing"),
+              lt(meetings.updatedAt, processingCutoff)
+            )
+          );
+      }
+    );
+
+    let reconciledProcessing = 0;
+    for (const meeting of staleProcessingCandidates) {
+      const decision = decideStaleProcessingAction({
+        endedAt: meeting.endedAt,
+        updatedAt: meeting.updatedAt,
+        transcriptUrl: meeting.transcriptUrl,
+        summary: meeting.summary,
+        now,
+      });
+
+      if (decision.action === "complete") {
+        await step.run(`reconcile-processing-complete-${meeting.id}`, async () => {
+          await db
+            .update(meetings)
+            .set({ status: "completed", updatedAt: now })
+            .where(
+              and(
+                eq(meetings.id, meeting.id),
+                eq(meetings.status, "processing")
+              )
+            );
+        });
+        reconciledProcessing += 1;
+      } else if (
+        decision.action === "mark_retryable_failure" ||
+        decision.action === "cancel_no_transcript"
+      ) {
+        await step.run(`reconcile-processing-fail-${meeting.id}`, async () => {
+          await db
+            .update(meetings)
+            .set({
+              status: "cancelled",
+              summary: decision.summary,
+              updatedAt: now,
+            })
+            .where(
+              and(
+                eq(meetings.id, meeting.id),
+                eq(meetings.status, "processing")
+              )
+            );
+        });
+        reconciledProcessing += 1;
+      }
+    }
+
+    return { reconciledActive, reconciledProcessing };
   }
 );

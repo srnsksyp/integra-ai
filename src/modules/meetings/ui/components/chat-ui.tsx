@@ -1,4 +1,8 @@
+ fix/chatui-token-string-and-upsert
+﻿import { useState, useEffect, useCallback } from "react";
+
 import { useCallback, useEffect, useState } from "react";
+ main
 import { useMutation } from "@tanstack/react-query";
 import type { Channel as StreamChannel } from "stream-chat";
 import {
@@ -36,6 +40,14 @@ export const ChatUI = ({
   const { mutateAsync: generateChatToken } = useMutation(
     trpc.meetings.generateChatToken.mutationOptions()
   );
+
+  const tokenProvider = useCallback(async () => {
+    const token = await generateChatToken();
+    if (!token) {
+      throw new Error("Chat token was empty");
+    }
+    return token;
+  }, [generateChatToken]);
 
   const [channel, setChannel] = useState<StreamChannel>();
   const [connectionState, setConnectionState] = useState<

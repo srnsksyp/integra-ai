@@ -1,7 +1,7 @@
 "use client";
 
 import { LoaderIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import {
   Call,
@@ -36,10 +36,11 @@ export const CallConnect = ({
   userImage,
 }: Props) => {
   const trpc = useTRPC();
-  const { mutateAsync: generateToken } = useMutation(
+  const { mutateAsync } = useMutation(
     trpc.meetings.generateToken.mutationOptions()
   );
 
+  const generateToken = useCallback(() => mutateAsync({ id: meetingId }), [mutateAsync, meetingId]);
   const [client, setClient] = useState<StreamVideoClient>();
   useEffect(() => {
     const _client = new StreamVideoClient({

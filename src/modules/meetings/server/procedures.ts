@@ -221,7 +221,21 @@ export const meetingsRouter = createTRPCRouter({
 
       return transcriptWithSpeakers;
     }),
-  generateToken: protectedProcedure.mutation(async ({ ctx }) => {
+  generateToken: protectedProcedure
+    .input(z.object({ id: z.string().min(1) }))
+    .mutation(async ({ ctx, input }) => {
+    const assertJoinable = async () => {
+      const [meeting] = await db.select({ status: meetings.status })
+        .from(meetings)
+        .where(and(eq(meetings.id, input.id), eq(meetings.userId, ctx.auth.user.id)));
+      if (!meeting) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Meeting not found" });
+      }
+      if (meeting.status !== "upcoming" && meeting.status !== "active") {
+        throw new TRPCError({ code: "CONFLICT", message: "Meeting is no longer joinable" });
+      }
+    };
+    await assertJoinable();
     await streamVideo.upsertUsers([
       withRegularStreamRole({
         id: ctx.auth.user.id,
@@ -232,6 +246,8 @@ export const meetingsRouter = createTRPCRouter({
       }),
     ]);
 
+    // Recheck after the asynchronous Stream user upsert.
+    await assertJoinable();
     const expirationTime = Math.floor(Date.now() / 1000) + 3600; // 1 Hour
     const issuedAt = Math.floor(Date.now() / 1000) - 60;
 

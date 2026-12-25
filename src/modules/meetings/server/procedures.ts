@@ -1,4 +1,4 @@
-import { nanoid } from "nanoid";
+import { isLiveChatParticipant } from "./live-chat-access";
 import { assertAgentChangeAllowed, meetingUpdateFields } from "@/lib/update-fields";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
@@ -112,6 +112,30 @@ export const meetingsRouter = createTRPCRouter({
 
       return { status: "processing" as const };
     }),
+  prepareLiveChat: protectedProcedure
+    .input(z.object({ meetingId: z.string().min(1).max(128) }))
+    .mutation(async ({ ctx, input }) => {
+      const userId = ctx.auth.user.id;
+      const [meeting] = await db.select().from(meetings)
+        .where(eq(meetings.id, input.meetingId));
+      if (!meeting || meeting.status !== "active" || !meeting.agentId) {
+        throw new TRPCError({ code: "NOT_FOUND" });
+      }
+      const { call } = await streamVideo.video.call("default", meeting.id).get();
+      if (!isLiveChatParticipant(meeting.status, meeting.agentId, userId, call.session?.participants)) {
+        throw new TRPCError({ code: "NOT_FOUND" });
+      }
+      await streamChat.upsertUser(withRegularStreamRole({ id: userId }));
+      const channelId = "live-" + meeting.id;
+      const channel = streamChat.channel("messaging", channelId, {
+        created_by_id: userId,
+        members: [userId],
+      });
+      await channel.create();
+      await channel.addMembers([userId]);
+      return { channelId, token: streamChat.createToken(userId, Math.floor(Date.now() / 1000) + 900) };
+    }),
+
   generateChatToken: protectedProcedure.mutation(async ({ ctx }) => {
     const token = streamChat.createToken(ctx.auth.user.id);
     await streamChat.upsertUser(

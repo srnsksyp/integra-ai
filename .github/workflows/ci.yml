@@ -38,6 +38,9 @@ jobs:
       - name: Task model regression tests
         run: node --import tsx --test src/modules/meetings/server/__tests__/task-logic.test.ts
 
+      - name: Live chat regression tests
+        run: node --import tsx --test src/modules/meetings/server/__tests__/live-chat-access.test.ts src/modules/meetings/ui/components/__tests__/upcoming-state.test.ts
+
       - name: Lint
         run: npm run lint
 

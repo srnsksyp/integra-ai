@@ -16,6 +16,7 @@ import {
   isNewLiveCaption,
   type LiveCaption,
 } from "../../utils/live-captions";
+import { LiveCallChat } from "./live-call-chat";
 import { LiveCaptionsPanel } from "./live-captions-panel";
 
 interface Props {
@@ -62,6 +63,7 @@ export const CallActive = ({
   const isRecording = useIsCallRecordingInProgress();
   const isTranscribing = useIsCallTranscribingInProgress();
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [chatOpen, setChatOpen] = useState(false);
   const [captionsOpen, setCaptionsOpen] = useState(false);
   const [captions, setCaptions] = useState<LiveCaption[]>([]);
   const seenCaptionKeys = useRef(new Set<string>());
@@ -231,7 +233,7 @@ export const CallActive = ({
             aria-expanded={captionsOpen}
             aria-controls={captionsOpen ? "live-captions-panel" : undefined}
             aria-pressed={captionsOpen}
-            onClick={() => setCaptionsOpen((open) => !open)}
+            onClick={() => { setCaptionsOpen((open) => !open); setChatOpen(false); }}
             className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${
               captionsOpen
                 ? "border-sky-300/40 bg-sky-400/20 text-sky-100"
@@ -239,6 +241,15 @@ export const CallActive = ({
             }`}
           >
             Captions
+          </button>
+          <button
+            type="button"
+            aria-expanded={chatOpen}
+            aria-controls={chatOpen ? "live-call-chat" : undefined}
+            onClick={() => { setChatOpen((open) => !open); setCaptionsOpen(false); }}
+            className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium focus-visible:ring-2 focus-visible:ring-white/70"
+          >
+            {chatOpen ? "Close chat" : "Chat"}
           </button>
           <span
             className="sr-only"
@@ -255,6 +266,7 @@ export const CallActive = ({
         <div className="min-h-0 min-w-0 flex-1">
           <SpeakerLayout />
         </div>
+        {chatOpen && call && <LiveCallChat meetingId={call.id} />}
         {captionsOpen && (
           <LiveCaptionsPanel
             captions={captions}

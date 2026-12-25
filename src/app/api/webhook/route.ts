@@ -1,3 +1,4 @@
+import { isLiveChatParticipant } from "@/modules/meetings/server/live-chat-access";
 import OpenAI from "openai";
 import { and, eq, inArray, not } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
@@ -328,6 +329,47 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
         { error: "Missing required field" },
         { status: 400 }
       );
+    }
+
+    if (channelId.startsWith("live-")) {
+      const meetingId = channelId.slice(5);
+      const [meeting] = await db.select().from(meetings).where(and(
+        eq(meetings.id, meetingId), eq(meetings.status, "active")
+      ));
+      // Ignore agent replies, foreign senders and ended meetings.
+      if (!meeting || !meeting.agentId || userId === meeting.agentId) return NextResponse.json({ status: "ok" });
+      const { call } = await streamVideo.video.call("default", meetingId).get();
+      if (!isLiveChatParticipant(meeting.status, meeting.agentId, userId, call.session?.participants)) return NextResponse.json({ status: "ok" });
+      const [agent] = await db.select().from(agents).where(and(
+        eq(agents.id, meeting.agentId), eq(agents.userId, meeting.userId)
+      ));
+      if (!agent) return NextResponse.json({ status: "ok" });
+      const response = await openaiClient.chat.completions.create({
+        model: "gpt-4o",
+        max_completion_tokens: 500,
+        messages: [
+          { role: "system", content: buildMeetingAgentInstructions(
+            agent.instructions + "\nAnswer live text questions concisely. Do not claim access to live audio or transcripts.",
+            meeting.name, meeting.agenda
+          ) },
+          { role: "user", content: text.slice(0, 4000) },
+        ],
+      });
+      const reply = response.choices[0]?.message.content;
+      if (!reply) throw new Error("Empty live chat response");
+      const [active] = await db.select({ id: meetings.id }).from(meetings).where(and(
+        eq(meetings.id, meetingId), eq(meetings.status, "active"), eq(meetings.agentId, agent.id)
+      ));
+      if (!active) return NextResponse.json({ status: "ok" });
+      const { call: currentCall } = await streamVideo.video.call("default", meetingId).get();
+      if (!isLiveChatParticipant("active", agent.id, userId, currentCall.session?.participants)) return NextResponse.json({ status: "ok" });
+      await runEffect("live-chat-user", () => streamChat.upsertUser({
+        id: agent.id, name: agent.name,
+      }));
+      await runEffect("live-chat-reply", () => streamChat.channel("messaging", channelId).sendMessage({
+        text: reply, user: { id: agent.id, name: agent.name },
+      }));
+      return NextResponse.json({ status: "ok" });
     }
 
     const [existingMeeting] = await db

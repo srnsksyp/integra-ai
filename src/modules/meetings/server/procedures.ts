@@ -35,7 +35,12 @@ import { toTranscriptTRPCError } from "./transcript-trpc-error";
 import { inngest } from "@/inngest/client";
 import { SUMMARY_FAILURE_MESSAGE } from "@/inngest/functions";
 
+import { getPreparationBrief, generatePreparationBrief, dismissPreparationBrief } from "./preparation-brief";
+
 export const meetingsRouter = createTRPCRouter({
+  getPreparationBrief: protectedProcedure.input(z.object({ id: z.string() })).query(({ ctx, input }) => getPreparationBrief(input.id, ctx.auth.user.id)),
+  generatePreparationBrief: protectedProcedure.input(z.object({ id: z.string(), force: z.boolean().default(false) })).mutation(({ ctx, input }) => generatePreparationBrief(input.id, ctx.auth.user.id, input.force)),
+  dismissPreparationBrief: protectedProcedure.input(z.object({ id: z.string() })).mutation(({ ctx, input }) => dismissPreparationBrief(input.id, ctx.auth.user.id)),
   retrySummaryProcessing: protectedProcedure
     .input(z.object({ id: z.string() }))
     .mutation(async ({ ctx, input }) => {

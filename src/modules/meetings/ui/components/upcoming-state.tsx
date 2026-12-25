@@ -1,3 +1,4 @@
+import { PreparationBrief } from "./preparation-brief";
 import Link from "next/link";
 import { VideoIcon, BanIcon } from "lucide-react";
 
@@ -22,6 +23,7 @@ export const UpcomingState = ({
         title="Not started yet"
         description="Once you start this meeting, a summary will appear here"
       />
+      <PreparationBrief meetingId={meetingId} />
       <div className="flex flex-col-reverse lg:flex-row lg:justify-center items-center gap-2 w-full">
         <Button
           variant="secondary"

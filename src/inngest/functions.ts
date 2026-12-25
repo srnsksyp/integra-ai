@@ -1,15 +1,17 @@
-import { and, eq, inArray } from "drizzle-orm";
+import {and, eq, inArray} from "drizzle-orm";
 import JSONL from "jsonl-parse-stringify";
-import { createAgent, openai, TextMessage } from "@inngest/agent-kit";
+import {createAgent, openai, TextMessage} from "@inngest/agent-kit";
 
-import { db } from "@/db";
-import { agents, meetings, user } from "@/db/schema";
-import { inngest } from "@/inngest/client";
+import {db} from "@/db";
+import {agents, meetings, user} from "@/db/schema";
+import {inngest} from "@/inngest/client";
 
-import { StreamTranscriptItem } from "@/modules/meetings/types";
-import { buildMeetingAgentInstructions } from "@/modules/meetings/utils/build-meeting-agent-instructions";
+import {StreamTranscriptItem} from "@/modules/meetings/types";
+import {buildMeetingAgentInstructions} from "@/modules/meetings/utils/build-meeting-agent-instructions";
+import {validateSummary} from "@/modules/meetings/utils/validate-summary";
 
-export const SUMMARY_FAILURE_MESSAGE = "Summary generation failed. Please retry.";
+export const SUMMARY_FAILURE_MESSAGE =
+  "Summary generation failed. Please retry.";
 
 const summarizerInstructions = `
         You are an expert summarizer. You write readable, concise, simple content. You are given a transcript of a meeting and you need to summarize it.
@@ -36,7 +38,7 @@ const summarizerInstructions = `
 export const meetingsProcessing = inngest.createFunction(
   {
     id: "meetings/processing",
-    onFailure: async ({ event, error }) => {
+    onFailure: async ({event, error}) => {
       console.error("Meeting summary generation failed", {
         meetingId: event.data.event.data.meetingId,
         error: error instanceof Error ? error.message : String(error),
@@ -44,17 +46,17 @@ export const meetingsProcessing = inngest.createFunction(
 
       await db
         .update(meetings)
-        .set({ status: "cancelled", summary: SUMMARY_FAILURE_MESSAGE })
+        .set({status: "cancelled", summary: SUMMARY_FAILURE_MESSAGE})
         .where(
           and(
             eq(meetings.id, event.data.event.data.meetingId),
-            eq(meetings.status, "processing")
-          )
+            eq(meetings.status, "processing"),
+          ),
         );
     },
   },
-  { event: "meetings/processing" },
-  async ({ event, step }) => {
+  {event: "meetings/processing"},
+  async ({event, step}) => {
     const response = await step.run("fetch-transcript", async () => {
       const result = await fetch(event.data.transcriptUrl);
       if (!result.ok) {
@@ -83,7 +85,7 @@ export const meetingsProcessing = inngest.createFunction(
         .then((users) =>
           users.map((user) => ({
             ...user,
-          }))
+          })),
         );
 
       const agentSpeakers = await db
@@ -93,14 +95,14 @@ export const meetingsProcessing = inngest.createFunction(
         .then((agents) =>
           agents.map((agent) => ({
             ...agent,
-          }))
+          })),
         );
 
       const speakers = [...userSpeakers, ...agentSpeakers];
 
       return transcript.map((item) => {
         const speaker = speakers.find(
-          (speaker) => speaker.id === item.speaker_id
+          (speaker) => speaker.id === item.speaker_id,
         );
 
         if (!speaker) {
@@ -123,7 +125,7 @@ export const meetingsProcessing = inngest.createFunction(
 
     const meetingContext = await step.run("load-meeting-context", async () => {
       const [meeting] = await db
-        .select({ name: meetings.name, agenda: meetings.agenda })
+        .select({name: meetings.name, agenda: meetings.agenda})
         .from(meetings)
         .where(eq(meetings.id, event.data.meetingId));
 
@@ -135,17 +137,18 @@ export const meetingsProcessing = inngest.createFunction(
       system: buildMeetingAgentInstructions(
         summarizerInstructions,
         meetingContext?.name ?? "",
-        meetingContext?.agenda
+        meetingContext?.agenda,
       ),
-      model: openai({ model: "gpt-4o", apiKey: process.env.OPENAI_API_KEY }),
+      model: openai({model: "gpt-4o", apiKey: process.env.OPENAI_API_KEY}),
     });
 
-    const { output } = await summarizer.run(
+    const {output} = await summarizer.run(
       "Summarize the following transcript: " +
-        JSON.stringify(transcriptWithSpeakers)
+        JSON.stringify(transcriptWithSpeakers),
     );
 
     await step.run("save-summary", async () => {
+      validateSummary(output);
       await db
         .update(meetings)
         .set({
@@ -155,9 +158,9 @@ export const meetingsProcessing = inngest.createFunction(
         .where(
           and(
             eq(meetings.id, event.data.meetingId),
-            eq(meetings.status, "processing")
-          )
+            eq(meetings.status, "processing"),
+          ),
         );
     });
-  }
+  },
 );

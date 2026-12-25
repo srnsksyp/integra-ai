@@ -1,5 +1,5 @@
 import { nanoid } from "nanoid";
-import { pgTable, text, timestamp, boolean, pgEnum } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, boolean, pgEnum, primaryKey, index } from "drizzle-orm/pg-core";
 
 export const user = pgTable("user", {
   id: text("id").primaryKey(),
@@ -58,6 +58,7 @@ export const verification = pgTable("verification", {
 });
 
 export const agents = pgTable("agents", {
+  workspaceId: text("workspace_id").references(() => workspaces.id, { onDelete: "restrict" }),
   id: text("id")
     .primaryKey()
     .$defaultFn(() => nanoid()),
@@ -80,6 +81,7 @@ export const meetingStatus = pgEnum("meeting_status", [
 ]);
 
 export const meetings = pgTable("meetings", {
+  workspaceId: text("workspace_id").references(() => workspaces.id, { onDelete: "restrict" }),
   id: text("id")
     .primaryKey()
     .$defaultFn(() => nanoid()),
@@ -105,3 +107,21 @@ export const webhookEvents = pgTable("webhook_events", {
   eventId: text("event_id").primaryKey(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
+
+export const workspaceRole = pgEnum("workspace_role", ["owner", "admin", "member", "viewer"]);
+
+export const workspaces = pgTable("workspaces", {
+  id: text("id").primaryKey().$defaultFn(() => nanoid()),
+  name: text("name").notNull(),
+  personalUserId: text("personal_user_id").unique().references(() => user.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const workspaceMembers = pgTable("workspace_members", {
+  workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  role: workspaceRole("role").notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.workspaceId, table.userId] }),
+  index("workspace_members_user_idx").on(table.userId),
+]);

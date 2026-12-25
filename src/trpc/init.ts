@@ -1,3 +1,4 @@
+import { ensurePersonalWorkspace } from "@/modules/workspaces/server/access";
 import { auth } from "@/lib/auth";
 import { initTRPC, TRPCError } from "@trpc/server";
 import { headers } from "next/headers";
@@ -31,9 +32,11 @@ export const protectedProcedure = baseProcedure.use(async ({ ctx, next }) => {
     throw new TRPCError({ code: "UNAUTHORIZED", message: "Unauthorized" });
   }
 
+  const personalWorkspaceId = await ensurePersonalWorkspace(session.user.id);
   return next({
     ctx: {
       ...ctx,
+      personalWorkspaceId,
       auth: session
     },
   });

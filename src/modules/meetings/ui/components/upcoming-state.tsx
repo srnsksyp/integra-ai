@@ -32,6 +32,13 @@ export const UpcomingState = ({
         title="Not started yet"
         description={hasAgent ? "Once you start this meeting, a summary will appear here" : "Edit this meeting to select another agent before starting."}
       />
+      <MeetingScheduleDisplay scheduledAt={scheduledAt} />
+      <AddToCalendarButton
+        meetingId={meetingId}
+        meetingName={meetingName}
+        agenda={agenda}
+        scheduledAt={scheduledAt}
+      />
       <div className="flex flex-col-reverse lg:flex-row lg:justify-center items-center gap-2 w-full">
         <Button
           variant="secondary"

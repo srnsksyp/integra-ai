@@ -13,6 +13,8 @@ import {
   SparklesIcon,
   CopyIcon,
   ListChecksIcon,
+  CheckSquareIcon,
+  LightbulbIcon,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -24,6 +26,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { MeetingGetOne } from "../../types";
 import { format } from "date-fns";
 import { formatDuration } from "@/lib/utils";
+import { summaryHeadingKind } from "../../utils/summary-heading";
 import { Transcript } from "./transcript";
 import { ChatProvider } from "./chat-provider";
 import { DecisionRegister } from "./decision-register";
@@ -288,9 +291,18 @@ export const CompletedState = ({ data }: Props) => {
                     h2: (props) => (
                       <h2 className="text-xl font-medium mb-6" {...props} />
                     ),
-                    h3: (props) => (
-                      <h3 className="text-lg font-medium mb-6" {...props} />
-                    ),
+                    h3: ({ children }) => {
+                      const kind = summaryHeadingKind(children);
+                      const Icon = kind === "actions" ? CheckSquareIcon : LightbulbIcon;
+                      return kind ? (
+                        <h3 className="mb-4 mt-6 flex items-center gap-2 rounded-lg border bg-muted p-3 text-lg font-semibold">
+                          <Icon className="size-5 shrink-0" aria-hidden="true" />
+                          {children}
+                        </h3>
+                      ) : (
+                        <h3 className="text-lg font-medium mb-6">{children}</h3>
+                      );
+                    },
                     h4: (props) => (
                       <h4 className="text-base font-medium mb-6" {...props} />
                     ),

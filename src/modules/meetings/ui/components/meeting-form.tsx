@@ -151,7 +151,7 @@ export const MeetingForm = ({
                 <FormControl>
                   <Input
                     {...field}
-                    placeholder="Enter meeting name (e.g., Math Cosultations)"
+                    placeholder="Enter meeting name (e.g., Math Consultations)"
                   />
                 </FormControl>
                 <FormMessage />

@@ -22,6 +22,7 @@ import { streamChat } from "@/lib/stream-chat";
 import { shouldEndCallAfterParticipantLeft } from "@/modules/call/server/participant-left";
 import { fetchTranscriptText, parseTranscript } from "@/modules/meetings/server/fetch-transcript";
 import { buildMeetingAgentInstructions } from "@/modules/meetings/utils/build-meeting-agent-instructions";
+import { verifyWebhookApiKey } from "@/lib/webhook-auth";
 
 const openaiClient = new OpenAI({ apiKey: process.env.OPENAI_API_KEY! });
 // Keep transcript evidence conservative; roughly 3,000 tokens at typical English density.
@@ -96,15 +97,23 @@ const webhookStore = {
 
 export async function POST(req: NextRequest) {
   const signature = req.headers.get("x-signature");
-
   const apiKey = req.headers.get("x-api-key");
 
-  if (!signature || !apiKey) {
+  if (!signature) {
     return NextResponse.json(
-      { error: "Missing signature or API key" },
+      { error: "Missing signature" },
       { status: 400 }
     );
   }
+
+  const apiKeyCheck = verifyWebhookApiKey(apiKey, process.env.NEXT_PUBLIC_STREAM_VIDEO_API_KEY);
+  if (!apiKeyCheck.ok) {
+    return NextResponse.json(
+      { error: apiKeyCheck.error },
+      { status: 401 }
+    );
+  }
+
   const body = await req.text();
 
   if (!verifySignatureWithSDK(body, signature)) {

@@ -16,8 +16,10 @@ import {
   filterNewDecisionItems,
   resolveDecisionOwner,
 } from "@/modules/meetings/server/decision-items";
+import { validateSummary } from "@/modules/meetings/utils/validate-summary";
 
-export const SUMMARY_FAILURE_MESSAGE = "Summary generation failed. Please retry.";
+export const SUMMARY_FAILURE_MESSAGE =
+  "Summary generation failed. Please retry.";
 
 const SUMMARY_TRANSCRIPT_TIMEOUT_MS = 30_000;
 
@@ -46,7 +48,7 @@ const summarizerInstructions = `
 export const meetingsProcessing = inngest.createFunction(
   {
     id: "meetings/processing",
-    onFailure: async ({ event, error }) => {
+    onFailure: async ({event, error}) => {
       console.error("Meeting summary generation failed", {
         meetingId: event.data.event.data.meetingId,
         error: error instanceof Error ? error.message : String(error),
@@ -54,17 +56,17 @@ export const meetingsProcessing = inngest.createFunction(
 
       await db
         .update(meetings)
-        .set({ status: "cancelled", summary: SUMMARY_FAILURE_MESSAGE })
+        .set({status: "cancelled", summary: SUMMARY_FAILURE_MESSAGE})
         .where(
           and(
             eq(meetings.id, event.data.event.data.meetingId),
-            eq(meetings.status, "processing")
-          )
+            eq(meetings.status, "processing"),
+          ),
         );
     },
   },
-  { event: "meetings/processing" },
-  async ({ event, step }) => {
+  {event: "meetings/processing"},
+  async ({event, step}) => {
     const response = await step.run("fetch-transcript", async () => {
       try {
         return await fetchTranscriptText(event.data.transcriptUrl, {
@@ -95,7 +97,7 @@ export const meetingsProcessing = inngest.createFunction(
         .then((users) =>
           users.map((user) => ({
             ...user,
-          }))
+          })),
         );
 
       const agentSpeakers = await db
@@ -105,14 +107,14 @@ export const meetingsProcessing = inngest.createFunction(
         .then((agents) =>
           agents.map((agent) => ({
             ...agent,
-          }))
+          })),
         );
 
       const speakers = [...userSpeakers, ...agentSpeakers];
 
       return transcript.map((item) => {
         const speaker = speakers.find(
-          (speaker) => speaker.id === item.speaker_id
+          (speaker) => speaker.id === item.speaker_id,
         );
 
         if (!speaker) {
@@ -151,18 +153,19 @@ export const meetingsProcessing = inngest.createFunction(
       system: buildMeetingAgentInstructions(
         summarizerInstructions,
         meetingContext?.name ?? "",
-        meetingContext?.agenda
+        meetingContext?.agenda,
       ),
-      model: openai({ model: "gpt-4o", apiKey: process.env.OPENAI_API_KEY }),
+      model: openai({model: "gpt-4o", apiKey: process.env.OPENAI_API_KEY}),
     });
 
-    const { output } = await summarizer.run(
+    const {output} = await summarizer.run(
       "Summarize the following transcript: " +
-        JSON.stringify(transcriptWithSpeakers)
+        JSON.stringify(transcriptWithSpeakers),
     );
 
     const summaryText = (output[0] as TextMessage).content as string;
     await step.run("save-summary", async () => {
+      validateSummary(output);
       await db
         .update(meetings)
         .set({
@@ -172,8 +175,8 @@ export const meetingsProcessing = inngest.createFunction(
         .where(
           and(
             eq(meetings.id, event.data.meetingId),
-            eq(meetings.status, "processing")
-          )
+            eq(meetings.status, "processing"),
+          ),
         );
     });
 

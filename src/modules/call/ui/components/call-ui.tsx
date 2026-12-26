@@ -1,7 +1,8 @@
-﻿"use client";
+﻿
+"use client";
 
 import { useRef, useState } from "react";
-import { CallingState, StreamTheme, useCall } from "@stream-io/video-react-sdk";
+import { StreamTheme, useCall } from "@stream-io/video-react-sdk";
 
 import { CallLobby } from "./call-lobby";
 import { CallActive } from "./call-active";
@@ -15,14 +16,31 @@ interface Props {
 
 export const CallUI = ({ meetingName, agentId, agentName }: Props) => {
   const call = useCall();
+
   const [show, setShow] = useState<"lobby" | "call" | "ended">("lobby");
+  const [isJoining, setIsJoining] = useState(false);
+  const [joinError, setJoinError] = useState("");
+
+  const joining = useRef(false);
   const leaving = useRef(false);
 
   const handleJoin = async () => {
-    if (!call) return;
+    if (!call || joining.current) return;
 
-    await call.join();
-    setShow("call");
+    joining.current = true;
+    setIsJoining(true);
+    setJoinError("");
+
+    try {
+      await call.join();
+      setShow("call");
+    } catch (error) {
+      console.error("Failed to join Stream call:", error);
+      setJoinError("Unable to join the call. Please try again.");
+    } finally {
+      joining.current = false;
+      setIsJoining(false);
+    }
   };
 
   const handleLeave = async () => {
@@ -31,23 +49,23 @@ export const CallUI = ({ meetingName, agentId, agentName }: Props) => {
     leaving.current = true;
 
     try {
-      if (call.state.callingState !== CallingState.LEFT) {
-        // Only the host ends the meeting for everyone. Anyone else just
-        // leaves, so the rest of the call keeps going.
-        if (call.isCreatedByMe) {
-          try {
-            await call.endCall();
-          } catch (error) {
-            console.error("Failed to end Stream call:", error);
-          }
-        }
+      if (call.isCreatedByMe) {
+        try {
+          await call.endCall();
+        } catch (error) {
+          console.error("Failed to end Stream call:", error);
 
-        if (call.state.callingState !== CallingState.LEFT) {
           try {
             await call.leave();
-          } catch (error) {
-            console.error("Failed to leave Stream call:", error);
+          } catch (leaveError) {
+            console.error("Failed to leave Stream call:", leaveError);
           }
+        }
+      } else {
+        try {
+          await call.leave();
+        } catch (error) {
+          console.error("Failed to leave Stream call:", error);
         }
       }
     } finally {
@@ -57,7 +75,14 @@ export const CallUI = ({ meetingName, agentId, agentName }: Props) => {
 
   return (
     <StreamTheme className="h-full">
-      {show === "lobby" && <CallLobby onJoin={handleJoin} />}
+      {show === "lobby" && (
+        <CallLobby
+          onJoin={handleJoin}
+          isJoining={isJoining}
+          joinError={joinError}
+        />
+      )}
+
       {show === "call" && (
         <CallActive
           onLeave={handleLeave}
@@ -66,6 +91,7 @@ export const CallUI = ({ meetingName, agentId, agentName }: Props) => {
           agentName={agentName}
         />
       )}
+
       {show === "ended" && <CallEnded meetingName={meetingName} />}
     </StreamTheme>
   );

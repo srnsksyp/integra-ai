@@ -33,6 +33,8 @@ import "@stream-io/video-react-sdk/dist/css/styles.css";
 
 interface Props {
   onJoin: () => void;
+  isJoining: boolean;
+  joinError: string;
 }
 
 const DisabledVideoPreview = () => {
@@ -115,7 +117,10 @@ const AudioLevelMeter = ({
   }, [mediaStream, isMuted]);
 
   return (
-    <div className="flex items-center gap-3" aria-label={`Microphone input level ${level} percent`}>
+    <div
+      className="flex items-center gap-3"
+      aria-label={`Microphone input level ${level} percent`}
+    >
       <div
         className="h-2 flex-1 overflow-hidden rounded-full bg-muted"
         role="meter"
@@ -136,7 +141,11 @@ const AudioLevelMeter = ({
   );
 };
 
-export const CallLobby = ({ onJoin }: Props) => {
+export const CallLobby = ({
+  onJoin,
+  isJoining,
+  joinError,
+}: Props) => {
   const { useCameraState, useMicrophoneState, useSpeakerState } =
     useCallStateHooks();
 
@@ -166,7 +175,7 @@ export const CallLobby = ({ onJoin }: Props) => {
   const [deviceError, setDeviceError] = useState("");
 
   const selectDevice = async (
-    action: () => Promise<unknown>,
+    action: () => Promise<unknown> | void,
     deviceName: string,
   ) => {
     setDeviceError("");
@@ -175,11 +184,14 @@ export const CallLobby = ({ onJoin }: Props) => {
       await action();
     } catch (error) {
       console.error(`Failed to select ${deviceName}:`, error);
-      setDeviceError(`Could not switch ${deviceName}. Check device permissions and try again.`);
+      setDeviceError(
+        `Could not switch ${deviceName}. Check device permissions and try again.`,
+      );
     }
   };
 
-  const hasBrowserMediaPermission = hasCameraPermission && hasMicPermission;
+  const hasBrowserMediaPermission =
+    hasCameraPermission && hasMicPermission;
 
   return (
     <div className="flex h-full flex-col items-center justify-center bg-radial from-sidebar-accent to-sidebar">
@@ -219,6 +231,7 @@ export const CallLobby = ({ onJoin }: Props) => {
                 <MicIcon className="size-4" />
                 <label htmlFor="lobby-microphone">Microphone</label>
               </div>
+
               <Select
                 value={selectedMicrophone || ""}
                 onValueChange={(deviceId) =>
@@ -240,15 +253,13 @@ export const CallLobby = ({ onJoin }: Props) => {
                 </SelectTrigger>
                 <SelectContent>
                   {microphoneDevices.map((device, index) => (
-                    <SelectItem
-                      key={device.deviceId}
-                      value={device.deviceId}
-                    >
+                    <SelectItem key={device.deviceId} value={device.deviceId}>
                       {device.label || `Microphone ${index + 1}`}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
+
               <AudioLevelMeter
                 mediaStream={mediaStream}
                 isMuted={isMicrophoneMuted}
@@ -260,6 +271,7 @@ export const CallLobby = ({ onJoin }: Props) => {
                 <CameraIcon className="size-4" />
                 <label htmlFor="lobby-camera">Camera</label>
               </div>
+
               <Select
                 value={selectedCamera || ""}
                 onValueChange={(deviceId) =>
@@ -278,10 +290,7 @@ export const CallLobby = ({ onJoin }: Props) => {
                 </SelectTrigger>
                 <SelectContent>
                   {cameraDevices.map((device, index) => (
-                    <SelectItem
-                      key={device.deviceId}
-                      value={device.deviceId}
-                    >
+                    <SelectItem key={device.deviceId} value={device.deviceId}>
                       {device.label || `Camera ${index + 1}`}
                     </SelectItem>
                   ))}
@@ -295,6 +304,7 @@ export const CallLobby = ({ onJoin }: Props) => {
                   <HeadphonesIcon className="size-4" />
                   <label htmlFor="lobby-speaker">Speaker</label>
                 </div>
+
                 <Select
                   value={selectedSpeaker || ""}
                   onValueChange={(deviceId) =>
@@ -307,10 +317,7 @@ export const CallLobby = ({ onJoin }: Props) => {
                   </SelectTrigger>
                   <SelectContent>
                     {speakerDevices.map((device, index) => (
-                      <SelectItem
-                        key={device.deviceId}
-                        value={device.deviceId}
-                      >
+                      <SelectItem key={device.deviceId} value={device.deviceId}>
                         {device.label || `Speaker ${index + 1}`}
                       </SelectItem>
                     ))}
@@ -331,15 +338,26 @@ export const CallLobby = ({ onJoin }: Props) => {
                 {deviceError}
               </p>
             )}
+
+            {joinError && (
+              <p role="alert" className="text-sm text-destructive">
+                {joinError}
+              </p>
+            )}
           </div>
 
           <div className="flex w-full justify-between gap-x-2">
-            <Button asChild variant="ghost">
+            <Button asChild variant="ghost" disabled={isJoining}>
               <Link href="/meetings">Cancel</Link>
             </Button>
-            <Button onClick={onJoin}>
+
+            <Button
+              onClick={onJoin}
+              disabled={isJoining}
+              aria-busy={isJoining}
+            >
               <LogInIcon />
-              Join Call
+              {isJoining ? "Connecting..." : "Join Call"}
             </Button>
           </div>
         </div>

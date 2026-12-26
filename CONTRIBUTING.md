@@ -10,6 +10,7 @@ Integra.AI is an AI-powered video meeting platform. It combines real-time video 
 - [Before you start](#before-you-start)
 - [Finding an issue](#finding-an-issue)
 - [Set up the project](#set-up-the-project)
+- [Database Architecture & Drizzle ORM](#database-architecture--drizzle-orm)
 - [Project Architecture and Module Layout](#project-architecture-and-module-layout)
 - [URL Filtering and Pagination](docs/filtering-and-pagination.md)
 - [Stream Webhook & Local Tunneling Setup](#stream-webhook--local-tunneling-setup)
@@ -153,14 +154,286 @@ See [Stream Webhook & Local Tunneling Setup](#stream-webhook--local-tunneling-se
 
 ### 5. Database commands
 
-The README documents these Drizzle-related commands:
+The database uses Drizzle ORM with Neon PostgreSQL. The `DATABASE_URL` used
+by these commands must target a development database, not production. See
+[Database Architecture & Drizzle ORM](#database-architecture--drizzle-orm)
+for the schema, connection setup, and safe workflow.
 
 ```bash
 npm run db:push
 npm run db:studio
 ```
 
-Use database commands only when your assigned task requires them. Be careful to use a development database—not production data.
+Use database commands only when your assigned task requires them. Be careful
+to use a development database—not production data.
+
+## Database Architecture & Drizzle ORM
+
+Integra.AI stores application and authentication data in PostgreSQL through
+Drizzle ORM and Neon. The canonical Drizzle table definitions are in
+[`src/db/schema.ts`](src/db/schema.ts); the application client is initialized
+in [`src/db/index.ts`](src/db/index.ts).
+
+The six user, authentication, and meeting tables named in this guide are
+`user`, `session`, `account`, `verification`, `agents`, and `meetings`.
+`schema.ts` also defines `webhook_events`, so it is documented below as the
+seventh table.
+
+### Tables and columns
+
+In the tables below, the Drizzle property is followed by its PostgreSQL column
+name and type. `NOT NULL` means the column is required. Primary keys are also
+non-null. Defaults marked **Drizzle runtime** are supplied by Drizzle when it
+constructs an insert; they are not PostgreSQL column defaults. Defaults marked
+**database** are declared in the schema for PostgreSQL.
+
+#### `user`
+
+| Drizzle property (column) | Type | Nullability and default | Constraint |
+|---|---|---|---|
+| `id` (`id`) | `text` | NOT NULL | Primary key |
+| `name` (`name`) | `text` | NOT NULL | |
+| `email` (`email`) | `text` | NOT NULL | Unique |
+| `emailVerified` (`email_verified`) | `boolean` | NOT NULL; `false` (Drizzle runtime) | |
+| `image` (`image`) | `text` | NULL | |
+| `createdAt` (`created_at`) | `timestamp` | NOT NULL; current time (Drizzle runtime) | |
+| `updatedAt` (`updated_at`) | `timestamp` | NOT NULL; current time (Drizzle runtime) | |
+
+#### `session`
+
+| Drizzle property (column) | Type | Nullability and default | Constraint |
+|---|---|---|---|
+| `id` (`id`) | `text` | NOT NULL | Primary key |
+| `expiresAt` (`expires_at`) | `timestamp` | NOT NULL | |
+| `token` (`token`) | `text` | NOT NULL | Unique |
+| `createdAt` (`created_at`) | `timestamp` | NOT NULL | |
+| `updatedAt` (`updated_at`) | `timestamp` | NOT NULL | |
+| `ipAddress` (`ip_address`) | `text` | NULL | |
+| `userAgent` (`user_agent`) | `text` | NULL | |
+| `userId` (`user_id`) | `text` | NOT NULL | Foreign key to `user.id`; cascade on delete |
+
+#### `account`
+
+| Drizzle property (column) | Type | Nullability and default | Constraint |
+|---|---|---|---|
+| `id` (`id`) | `text` | NOT NULL | Primary key |
+| `accountId` (`account_id`) | `text` | NOT NULL | |
+| `providerId` (`provider_id`) | `text` | NOT NULL | |
+| `userId` (`user_id`) | `text` | NOT NULL | Foreign key to `user.id`; cascade on delete |
+| `accessToken` (`access_token`) | `text` | NULL | |
+| `refreshToken` (`refresh_token`) | `text` | NULL | |
+| `idToken` (`id_token`) | `text` | NULL | |
+| `accessTokenExpiresAt` (`access_token_expires_at`) | `timestamp` | NULL | |
+| `refreshTokenExpiresAt` (`refresh_token_expires_at`) | `timestamp` | NULL | |
+| `scope` (`scope`) | `text` | NULL | |
+| `password` (`password`) | `text` | NULL | |
+| `createdAt` (`created_at`) | `timestamp` | NOT NULL | |
+| `updatedAt` (`updated_at`) | `timestamp` | NOT NULL | |
+
+#### `verification`
+
+| Drizzle property (column) | Type | Nullability and default | Constraint |
+|---|---|---|---|
+| `id` (`id`) | `text` | NOT NULL | Primary key |
+| `identifier` (`identifier`) | `text` | NOT NULL | |
+| `value` (`value`) | `text` | NOT NULL | |
+| `expiresAt` (`expires_at`) | `timestamp` | NOT NULL | |
+| `createdAt` (`created_at`) | `timestamp` | NULL; current time (Drizzle runtime) | |
+| `updatedAt` (`updated_at`) | `timestamp` | NULL; current time (Drizzle runtime) | |
+
+#### `agents`
+
+| Drizzle property (column) | Type | Nullability and default | Constraint |
+|---|---|---|---|
+| `id` (`id`) | `text` | NOT NULL; `nanoid()` (Drizzle runtime) | Primary key |
+| `name` (`name`) | `text` | NOT NULL | |
+| `userId` (`user_id`) | `text` | NOT NULL | Foreign key to `user.id`; cascade on delete |
+| `instructions` (`instructions`) | `text` | NOT NULL | |
+| `voice` (`voice`) | `text` | NOT NULL; `"alloy"` (database) | |
+| `createdAt` (`created_at`) | `timestamp` | NOT NULL; current time (database) | |
+| `updatedAt` (`updated_at`) | `timestamp` | NOT NULL; current time (database) | |
+
+#### `meetings`
+
+| Drizzle property (column) | Type | Nullability and default | Constraint |
+|---|---|---|---|
+| `id` (`id`) | `text` | NOT NULL; `nanoid()` (Drizzle runtime) | Primary key |
+| `name` (`name`) | `text` | NOT NULL | |
+| `agenda` (`agenda`) | `text` | NULL | |
+| `userId` (`user_id`) | `text` | NOT NULL | Foreign key to `user.id`; cascade on delete |
+| `agentId` (`agent_id`) | `text` | NOT NULL | Foreign key to `agents.id`; cascade on delete |
+| `status` (`status`) | `meeting_status` enum | NOT NULL; `"upcoming"` (database) | |
+| `startedAt` (`started_at`) | `timestamp` | NULL | |
+| `endedAt` (`ended_at`) | `timestamp` | NULL | |
+| `transcriptUrl` (`transcript_url`) | `text` | NULL | |
+| `recordingUrl` (`recording_url`) | `text` | NULL | |
+| `summary` (`summary`) | `text` | NULL | |
+| `createdAt` (`created_at`) | `timestamp` | NOT NULL; current time (database) | |
+| `updatedAt` (`updated_at`) | `timestamp` | NOT NULL; current time (database) | |
+
+#### `webhook_events`
+
+| Drizzle property (column) | Type | Nullability and default | Constraint |
+|---|---|---|---|
+| `eventId` (`event_id`) | `text` | NOT NULL | Primary key |
+| `createdAt` (`created_at`) | `timestamp` | NOT NULL; current time (database) | |
+
+The schema declares primary keys, the unique constraints on `user.email` and
+`session.token`, and the foreign keys listed above. It declares no additional
+indexes or compound unique constraints. It also declares foreign keys directly
+but no Drizzle `relations()` helpers in `schema.ts`.
+
+### Entity relationships and deletion behavior
+
+Every child foreign key shown below is non-nullable, so each child row refers
+to exactly one parent. A parent may have zero or more child rows. The diagram
+shows the schema's foreign-key relationships; `verification` and
+`webhook_events` are standalone tables.
+
+<!-- mermaid-checked: every attribute is `<type> <name> [<key>] ["<description>"]` with at most one of PK/FK/UK, no \n in descriptions, no {} in descriptions, every relationship label is double-quoted -->
+```mermaid
+erDiagram
+    user ||--o{ session : "owns"
+    user ||--o{ account : "owns"
+    user ||--o{ agents : "owns"
+    user ||--o{ meetings : "owns"
+    agents ||--o{ meetings : "assigned to"
+    user {
+        string id PK
+        string name
+        string email UK
+        boolean email_verified
+        string image
+        timestamp created_at
+        timestamp updated_at
+    }
+    session {
+        string id PK
+        timestamp expires_at
+        string token UK
+        timestamp created_at
+        timestamp updated_at
+        string ip_address
+        string user_agent
+        string user_id FK
+    }
+    account {
+        string id PK
+        string account_id
+        string provider_id
+        string user_id FK
+        string access_token
+        string refresh_token
+        string id_token
+        timestamp access_token_expires_at
+        timestamp refresh_token_expires_at
+        string scope
+        string password
+        timestamp created_at
+        timestamp updated_at
+    }
+    verification {
+        string id PK
+        string identifier
+        string value
+        timestamp expires_at
+        timestamp created_at
+        timestamp updated_at
+    }
+    agents {
+        string id PK
+        string name
+        string user_id FK
+        string instructions
+        string voice
+        timestamp created_at
+        timestamp updated_at
+    }
+    meetings {
+        string id PK
+        string name
+        string agenda
+        string user_id FK
+        string agent_id FK
+        meeting_status status
+        timestamp started_at
+        timestamp ended_at
+        string transcript_url
+        string recording_url
+        string summary
+        timestamp created_at
+        timestamp updated_at
+    }
+    webhook_events {
+        string event_id PK
+        timestamp created_at
+    }
+```
+
+The `agents.userId` foreign key cascades when its user is deleted. The
+`meetings.agentId` foreign key cascades when its agent is deleted. Other
+declared cascades are `session.userId`, `account.userId`, and
+`meetings.userId`, each cascading when its user is deleted. No cascade is
+declared for `verification` or `webhook_events`.
+
+`meetings.status` uses the PostgreSQL enum `meeting_status`, declared in
+`schema.ts` as `meetingStatus`. Its exact values are:
+
+- `upcoming` — the database default for a new meeting.
+- `active`
+- `completed`
+- `processing`
+- `cancelled`
+
+### Drizzle configuration and workflow
+
+[`drizzle.config.ts`](drizzle.config.ts) loads `dotenv/config`, points Drizzle
+Kit at `./src/db/schema.ts`, selects the PostgreSQL dialect, and sets
+`./drizzle` as its output directory. It reads the connection URL from
+`DATABASE_URL`. The runtime database client in `src/db/index.ts` also reads
+`DATABASE_URL` and uses Drizzle's Neon HTTP driver.
+
+For the application, configure `DATABASE_URL` in `.env.local` as shown in
+[`env.example`](env.example). Drizzle Kit's config loads dotenv's default
+`.env` file, not Next.js's `.env.local`; provide `DATABASE_URL` in the shell
+or a dotenv file Drizzle Kit loads before running its commands. Never commit a
+real database URL.
+
+The package scripts are:
+
+- `npm run db:push` runs `drizzle-kit push`, synchronizing the schema in
+  `src/db/schema.ts` with the database selected by `DATABASE_URL`.
+- `npm run db:studio` runs `drizzle-kit studio` so you can inspect database
+  records.
+
+Schema edits and database synchronization are separate steps: editing
+`schema.ts` changes the desired schema in source control but does not alter
+any database. Running `db:push` connects to the selected database and applies
+the schema change there. The repository has SQL files in `drizzle/`, but
+`package.json` defines no `db:generate` or `db:migrate` script; the documented
+synchronization workflow is `db:push`.
+
+Before changing a schema:
+
+1. Check the table definition, its foreign-key dependents, and application
+   code that reads or writes the affected fields.
+2. Make the source change in `src/db/schema.ts` and review it before syncing.
+   Consider whether existing rows need a backfill or a staged transition
+   before a column becomes required or a constraint is added.
+3. Point `DATABASE_URL` at a disposable development database or a dedicated
+   Neon development branch. Verify the URL and target branch before running
+   `db:push`; the URL selects the target and the push changes that target's
+   schema.
+4. Review Drizzle Kit's proposed changes and confirm they preserve data you
+   need before accepting them. Back up important data and do not use production
+   as a test target.
+5. After synchronization, inspect the affected tables with Drizzle Studio and
+   verify the application behavior that depends on the change.
+
+Neon branches have separate database states. A schema push to one branch does
+not update the others; use a development branch for development and ensure
+that both `db:push` and `db:studio` receive the intended branch's
+`DATABASE_URL`. The repository does not select a Neon branch automatically.
 
 ## Project Architecture and Module Layout
 

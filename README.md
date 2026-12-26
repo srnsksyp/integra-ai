@@ -224,17 +224,32 @@ See [Inngest Background Event Processing and Summarizer Workflow](docs/inngest-w
 
 ### Database Setup
 
-Set `DATABASE_URL` to your Neon PostgreSQL connection string in `.env.local` for the application.
+Integra.AI uses [Drizzle ORM](https://orm.drizzle.team/) with Neon
+PostgreSQL. The schema is defined in
+[`src/db/schema.ts`](src/db/schema.ts), and
+[`drizzle.config.ts`](drizzle.config.ts) configures the Drizzle Kit CLI.
+For table definitions, relationships, cascade behavior, and safe schema
+workflows, see [Database Architecture & Drizzle ORM in CONTRIBUTING.md](CONTRIBUTING.md#database-architecture--drizzle-orm).
+
+Set `DATABASE_URL` to your Neon PostgreSQL connection string in `.env.local`
+for the application.
 
 Use the URL supplied by Neon, including its SSL configuration. The template uses `sslmode=require`.
 
 The application uses the Neon HTTP driver and does not configure a `pg.Pool` or application-level pool size.
 
-Run the following command with `DATABASE_URL` available in the shell to apply the Drizzle schema:
+With `DATABASE_URL` available to Drizzle Kit, run these existing database
+commands:
 
 ```bash
 npm run db:push
+npm run db:studio
 ```
+
+`db:push` synchronizes the schema with the database selected by
+`DATABASE_URL`; `db:studio` opens Drizzle Studio to inspect its records. See
+[Drizzle CLI Environment Configuration](#drizzle-cli-environment-configuration)
+for how to provide the URL to CLI commands.
 
 ### Start and Verify the Application
 

@@ -1,6 +1,6 @@
 # Production Deployment Guide
 
-This guide describes how to deploy Integra.AI to Vercel with Neon PostgreSQL, Better Auth, GitHub and Google OAuth, Stream Video/Chat, OpenAI, and Inngest Cloud.
+This guide describes how to deploy Integra.AI to Vercel with Neon PostgreSQL, Better Auth, GitHub and Google OAuth, Stream Video/Chat, OpenAI, and Inngest Cloud. For the authoritative local/preview/production variable matrix, scopes, callback/webhook relationships, and secret rotation guidance, see the [Environment Configuration Guide](environment-configuration.md).
 
 Use a separate set of production credentials and services from local development. The examples below use `https://integra.example.com` as a placeholder domain; replace it with the HTTPS domain assigned to your Vercel project. Never paste real credentials into this guide, source control, issue comments, or logs.
 

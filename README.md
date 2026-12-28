@@ -46,6 +46,8 @@ For procedure inputs, authorization, return shapes, errors, and client examples,
 
 For a step-by-step production setup on Vercel with Neon, Better Auth/OAuth, Stream webhooks, and Inngest Cloud, see the [Production Deployment Guide](docs/deployment.md).
 
+For schema-change authoring, validation, application, rollback, and Neon branch testing, see the [Database Migration Runbook](docs/database-migrations.md).
+
 ## âš™ï¸ Environment Variables
 
 The repository includes an `env.example` template in the project root. Copy it to `.env.local`.

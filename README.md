@@ -314,6 +314,7 @@ npm run dev
 - **Live-agent details:** [Live AI Agent and OpenAI Realtime Architecture](CONTRIBUTING.md#live-ai-agent-and-openai-realtime-architecture).
 - **tRPC API Reference:** [tRPC API Reference](docs/trpc-api-reference.md).
 - **Outbound Webhooks:** [Outbound Webhook Subscriptions, Payloads, and Signature Verification](docs/outbound-webhooks.md) — subscription setup, lifecycle event payloads, delivery headers, HMAC-SHA256 verification, retries, and security.
+- **Retention and Deletion:** [Meeting Retention Policies, Legal Holds, and Audited Deletion Workflows](docs/retention-and-deletion.md) — retention modes, deletion scopes, legal holds, export-before-delete rules, daily Inngest sweeps, and webhook purge guards.
 
 ## 🛠️ Troubleshooting
 

@@ -1063,10 +1063,6 @@ export const meetingsRouter = createTRPCRouter({
 
       return redactMeetingMediaFields(meeting);
     }),
-
-
-
-
   update: protectedProcedure
     .input(meetingsUpdateSchema)
     .mutation(async ({ ctx, input }) => {

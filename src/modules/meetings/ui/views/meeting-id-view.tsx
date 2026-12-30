@@ -182,20 +182,6 @@ export const MeetingIdView = ({ meetingId }: Props) => {
       req.status === "failed"
   );
 
-  const handleRemoveMeeting = async () => {
-    if (data.status === "active" || data.status === "processing") {
-      toast.error(
-        `This meeting cannot be deleted because its status is "${data.status}"`
-      );
-      return;
-    }
-
-    const ok = await confirmRemove();
-
-    if (!ok) return;
-
-    await removeMeeting.mutateAsync({ id: meetingId });
-  };
   const scheduledAt = parseScheduledAt(data.scheduledAt);
   const isActive = data.status === "active";
   const isUpcoming = data.status === "upcoming";

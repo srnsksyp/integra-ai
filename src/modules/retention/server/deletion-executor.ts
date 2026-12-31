@@ -416,12 +416,20 @@ export async function executeDeletionRequest(
         partialPatch.recordingPurgedAt = now;
       }
       if (Object.keys(partialPatch).length > 0) {
-        const modified = await deps.store.redactMeetingAssets(
-          claimed.targetMeetingId,
-          input.userId,
-          partialPatch
-        );
-        if (!modified) {
+        let modified = false;
+        let redactFailed = false;
+        try {
+          modified = await deps.store.redactMeetingAssets(
+            claimed.targetMeetingId,
+            input.userId,
+            partialPatch
+          );
+        } catch (error) {
+          // Keep the request retryable instead of leaving it in progress.
+          redactFailed = true;
+          stepErrors.push(`database: ${toErrorMessage(error)}`);
+        }
+        if (!modified && !redactFailed) {
           const postCheck = await deps.store.getMeetingForDeletion(
             claimed.targetMeetingId,
             input.userId

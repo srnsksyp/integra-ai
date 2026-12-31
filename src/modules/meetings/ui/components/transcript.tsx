@@ -27,6 +27,7 @@ import { Avatar, AvatarImage } from "@/components/ui/avatar";
 import { generateAvatarUri } from "@/lib/avatar";
 import { formatTranscriptTimestamp } from "./format-transcript-timestamp";
 import { triggerSignedDownload } from "./media-access-panel";
+import { TRANSLATION_LANGUAGES, getTranslationLanguage, isStaleTranslation, isTranslationLanguageCode, type TranslationLanguageCode } from "../../translation";
 
 const ALL_SPEAKERS = "all";
 const UNKNOWN_SPEAKER = "unknown";
@@ -93,6 +94,19 @@ export const Transcript = ({
   const isPolicyDenied = error?.data?.code === "FORBIDDEN";
 
   const [searchQuery, setSearchQuery] = useState("");
+
+  const [targetLanguage, setTargetLanguage] = useState<TranslationLanguageCode>("es");
+  const [translationView, setTranslationView] = useState<"original" | "translated" | "bilingual">("original");
+  const translationQuery = useQuery(trpc.meetings.getTranslation.queryOptions({ id: meetingId, targetLanguage }, { enabled: !!data?.length }));
+  const requestTranslation = useMutation(trpc.meetings.requestTranslation.mutationOptions({ onSuccess: (result) => { toast.success(result.status === "completed" ? "Translation is ready." : "Translation started."); void translationQuery.refetch(); }, onError: (error) => toast.error(error.message) }));
+  const translationActive = translationQuery.data?.status === "pending" || translationQuery.data?.status === "processing";
+  const translationStale = translationActive && !!translationQuery.data?.updatedAt && isStaleTranslation({ status: translationQuery.data.status, updatedAt: translationQuery.data.updatedAt });
+  const translationBusy = translationActive && !translationStale;
+  useEffect(() => { if (!translationBusy) return; const timer = setInterval(() => void translationQuery.refetch(), 3000); return () => clearInterval(timer); }, [translationBusy, translationQuery.refetch]);
+  const translationLanguage = getTranslationLanguage(targetLanguage);
+  const translationReady = translationQuery.data?.status === "completed" && translationQuery.data.segments.length === data?.length;
+  const effectiveTranslationView = translationReady ? translationView : "original";
+  const translatedSegments = translationReady ? translationQuery.data?.segments : undefined;
   const [selectedSpeakerId, setSelectedSpeakerId] = useState(ALL_SPEAKERS);
   const [autoScrollEnabled, setAutoScrollEnabled] = useState(true);
   const [focusedSegmentPos, setFocusedSegmentPos] = useState<number>(-1);
@@ -144,7 +158,7 @@ export const Transcript = ({
     () =>
       (data ?? [])
         .map((item, index) => ({ item, index }))
-        .filter(({ item }) => {
+        .filter(({ item, index }) => {
           const speakerId =
             typeof item.speaker_id === "string" && item.speaker_id.length > 0
               ? item.speaker_id
@@ -152,13 +166,16 @@ export const Transcript = ({
           const matchesSpeaker =
             selectedSpeakerId === ALL_SPEAKERS ||
             getSpeakerFilterValue(speakerId) === selectedSpeakerId;
-          const matchesSearch = item.text
-            .toLowerCase()
-            .includes(normalizedSearchQuery);
+          const matchesSearch =
+            item.text.toLowerCase().includes(normalizedSearchQuery) ||
+            (translatedSegments?.[index]?.text
+              .toLowerCase()
+              .includes(normalizedSearchQuery) ??
+              false);
 
           return matchesSpeaker && matchesSearch;
         }),
-    [data, normalizedSearchQuery, selectedSpeakerId]
+    [data, normalizedSearchQuery, selectedSpeakerId, translatedSegments]
   );
 
   const activeSegmentIndex = useMemo(() => {
@@ -186,7 +203,12 @@ export const Transcript = ({
   const activeSegmentMatchesFilters =
     Boolean(activeSegment) &&
     (!normalizedSearchQuery ||
-      Boolean(activeSegment?.text.toLowerCase().includes(normalizedSearchQuery))) &&
+      Boolean(activeSegment?.text.toLowerCase().includes(normalizedSearchQuery)) ||
+      Boolean(
+        translatedSegments?.[activeSegmentIndex]?.text
+          .toLowerCase()
+          .includes(normalizedSearchQuery)
+      )) &&
     (selectedSpeakerId === ALL_SPEAKERS ||
       getSpeakerFilterValue(
         activeSegment?.speaker_id &&
@@ -367,6 +389,22 @@ export const Transcript = ({
         </div>
       )}
 
+  {!isPending && !isError && !!data?.length ? <>
+  <div className="flex flex-wrap items-center gap-2 px-4 py-3">
+    <Select value={targetLanguage} onValueChange={(value) => { if (isTranslationLanguageCode(value)) setTargetLanguage(value); }}>
+      <SelectTrigger aria-label="Translation language" className="w-36"><SelectValue /></SelectTrigger>
+      <SelectContent>{TRANSLATION_LANGUAGES.map((language) => <SelectItem key={language.code} value={language.code}>{language.label}</SelectItem>)}</SelectContent>
+    </Select>
+    <Select value={translationView} onValueChange={(value) => setTranslationView(value as typeof translationView)}>
+      <SelectTrigger aria-label="Transcript language view" className="w-36"><SelectValue /></SelectTrigger>
+      <SelectContent><SelectItem value="original">Original</SelectItem><SelectItem value="translated">Translated</SelectItem><SelectItem value="bilingual">Bilingual</SelectItem></SelectContent>
+    </Select>
+    <Button type="button" disabled={requestTranslation.isPending || translationBusy} onClick={() => requestTranslation.mutate({ id: meetingId, targetLanguage })}>{translationBusy ? "Translating" : translationReady ? "Translation ready" : translationStale || translationQuery.data?.status === "failed" || translationQuery.data?.status === "stale" ? "Retry translation" : "Translate"}</Button>
+    <p aria-live="polite" className="text-sm text-muted-foreground">{translationQuery.isError ? "Translation status could not be loaded." : translationBusy ? "Translation is in progress." : translationStale ? "Translation timed out. You can retry." : translationQuery.data?.error ?? (translationReady ? "Translation is ready." : "")}</p>
+  </div>
+  {translationReady && translationQuery.data?.summary ? <section className="mx-4 mb-3 rounded-md border p-4" dir={translationLanguage.rtl ? "rtl" : "ltr"} lang={translationLanguage.code}><h3 className="mb-2 text-sm font-medium">{translationLanguage.label} summary</h3><p className="whitespace-pre-wrap text-sm text-neutral-700">{translationQuery.data.summary}</p></section> : null}
+  </> : null}
+
       <ScrollArea className="h-[min(70vh,600px)] w-full">
         <div className="flex flex-col gap-y-4">
           {isPending && (
@@ -501,13 +539,10 @@ export const Transcript = ({
                   )}
                 </div>
 
-                <Highlighter
-                  className="text-sm text-neutral-700"
-                  highlightClassName="bg-yellow-200"
-                  searchWords={normalizedSearchQuery ? [normalizedSearchQuery] : []}
-                  autoEscape={true}
-                  textToHighlight={item.text}
-                />
+                
+  {effectiveTranslationView !== "translated" ? <Highlighter className="text-sm text-neutral-700" highlightClassName="bg-yellow-200" searchWords={normalizedSearchQuery ? [normalizedSearchQuery] : []} autoEscape={true} textToHighlight={item.text} /> : null}
+  {effectiveTranslationView !== "original" && translationReady ? <div dir={translationLanguage.rtl ? "rtl" : "ltr"} lang={translationLanguage.code}>{effectiveTranslationView === "bilingual" ? <p className="text-xs font-medium text-muted-foreground">{translationLanguage.label}</p> : null}<Highlighter className="text-sm text-neutral-700" highlightClassName="bg-yellow-200" searchWords={normalizedSearchQuery ? [normalizedSearchQuery] : []} autoEscape={true} textToHighlight={translationQuery.data?.segments[index]?.text ?? ""} /></div> : null}
+
               </div>
             );
           })}

@@ -1,3 +1,5 @@
+import { TRANSLATION_LANGUAGE_CODES, TRANSLATION_LANGUAGES, isReusableTranslation, isStaleTranslation, type TranslationLanguageCode } from "../translation";
+import { computeTranslationSourceHash } from "./transcript-translation";
 import { nanoid } from "nanoid";
 import { headers } from "next/headers";
 import { assertAgentChangeAllowed, meetingUpdateFields } from "@/lib/update-fields";
@@ -16,6 +18,9 @@ import {
   isNull,
   lte,
   inArray,
+  lt,
+  ne,
+  or,
   sql,
 } from "drizzle-orm";
 
@@ -28,6 +33,7 @@ import {
   meetingRiskAlerts,
   meetingRisks,
   meetings,
+  meetingTranscriptTranslations,
   riskAlertPreferences,
   user,
 } from "@/db/schema";
@@ -215,7 +221,51 @@ const isUniqueViolation = (error: unknown) =>
   "code" in error &&
   (error as { code?: unknown }).code === "23505";
 
+
+    async function loadTranslationContext(meetingId: string, userId: string, recordAllowed: boolean) {
+      const [row] = await db.select({ meeting: meetings, policy: meetingAccessPolicies }).from(meetings).leftJoin(meetingAccessPolicies, eq(meetingAccessPolicies.meetingId, meetings.id)).where(eq(meetings.id, meetingId)).limit(1);
+      const requestHeaders = await headers();
+      if (!row || row.meeting.userId !== userId) { await recordMediaAccessEvent({ meetingExists: Boolean(row), targetMeetingId: meetingId, actorUserId: userId, assetType: "transcript", action: "transcript_view", outcome: "denied", denialReason: row ? "forbidden" : "meeting_not_found", policyVersion: row?.policy?.policyVersion ?? null, ...extractRequestContext(requestHeaders) }); throw new TRPCError({ code: "NOT_FOUND", message: "Meeting not found." }); }
+      const evaluation = evaluateMediaAccess({ asset: "transcript", meeting: row.meeting, policy: row.policy, actorUserId: userId });
+      if (!evaluation.allowed) { await recordMediaAccessEvent({ meetingExists: true, targetMeetingId: meetingId, actorUserId: userId, assetType: "transcript", action: "transcript_view", outcome: "denied", denialReason: evaluation.reason ?? "forbidden", policyVersion: evaluation.policy?.policyVersion ?? null, ...extractRequestContext(requestHeaders) }); if (evaluation.reason === "asset_missing") throw new TRPCError({ code: "BAD_REQUEST", message: "Transcript is not available for translation." }); throw toMediaTRPCError(evaluation); }
+      if (row.meeting.status !== MeetingStatus.Completed) throw new TRPCError({ code: "BAD_REQUEST", message: "Translation is available after the meeting is completed." });
+      if (recordAllowed) await recordMediaAccessEvent({ meetingExists: true, targetMeetingId: meetingId, actorUserId: userId, assetType: "transcript", action: "transcript_view", outcome: "allowed", policyVersion: evaluation.policy.policyVersion, ...extractRequestContext(requestHeaders) });
+      const summary = row.meeting.summary && row.meeting.summary !== SUMMARY_FAILURE_MESSAGE ? row.meeting.summary : null;
+      return { meeting: row.meeting, providerUrl: evaluation.providerUrl, summary };
+    }
+    async function loadTranslationSource(providerUrl: string, summary: string | null) {
+      let segments: ReturnType<typeof parseTranscript>; try { segments = parseTranscript(await fetchTranscriptText(providerUrl, { timeoutMs: 30000 })); } catch (error) { if (error instanceof TranscriptError && error.code === "EMPTY") segments = []; else throw toTranscriptTRPCError(error); }
+      return { segments, sourceHash: computeTranslationSourceHash(segments, summary) };
+    }
+    const translationInput = z.object({ id: z.string().min(1), targetLanguage: z.enum(TRANSLATION_LANGUAGE_CODES) });
+    const transcriptTranslationProcedures = {
+      listAvailableTranslations: protectedProcedure.query(async () => TRANSLATION_LANGUAGES), getTranslation: protectedProcedure.input(translationInput).query(async ({ ctx, input }) => {
+        const context = await loadTranslationContext(input.id, ctx.auth.user.id, false);
+        const [row] = await db.select().from(meetingTranscriptTranslations).where(and(eq(meetingTranscriptTranslations.meetingId, input.id), eq(meetingTranscriptTranslations.userId, ctx.auth.user.id), eq(meetingTranscriptTranslations.targetLanguage, input.targetLanguage))).limit(1);
+        if (!row) return { status: "not_started" as const, targetLanguage: input.targetLanguage, segments: [], summary: null, error: null, updatedAt: null };
+        if (row.status === "completed") { const { sourceHash } = await loadTranslationSource(context.providerUrl, context.summary); if (row.sourceHash !== sourceHash) return { status: "stale" as const, targetLanguage: input.targetLanguage, segments: [], summary: null, error: "The transcript changed since this translation was created.", updatedAt: row.updatedAt }; }
+        return { status: row.status, targetLanguage: input.targetLanguage, segments: row.status === "completed" ? row.segments : [], summary: row.status === "completed" ? row.summary : null, error: row.error, updatedAt: row.updatedAt };
+      }),
+      requestTranslation: protectedProcedure.input(translationInput).mutation(async ({ ctx, input }) => {
+        const context = await loadTranslationContext(input.id, ctx.auth.user.id, true);
+        const { segments, sourceHash } = await loadTranslationSource(context.providerUrl, context.summary);
+        if (!segments.length) throw new TRPCError({ code: "BAD_REQUEST", message: "Transcript is empty." });
+        const [existing] = await db.select().from(meetingTranscriptTranslations).where(and(eq(meetingTranscriptTranslations.meetingId, input.id), eq(meetingTranscriptTranslations.targetLanguage, input.targetLanguage))).limit(1);
+        if (existing && existing.userId !== ctx.auth.user.id) throw new TRPCError({ code: "NOT_FOUND", message: "Meeting not found." });
+        if (isReusableTranslation(existing ?? null, sourceHash)) return { status: "completed" as const, reused: true };
+        if (existing && (existing.status === "pending" || existing.status === "processing") && existing.sourceHash === sourceHash && !isStaleTranslation(existing)) return { status: existing.status, reused: true };
+        if (existing?.status === "failed" && existing.sourceHash === sourceHash && Date.now() - existing.updatedAt.getTime() < 30000) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Please wait a moment before retrying translation." });
+        const now = new Date();
+        const [claimed] = await db.insert(meetingTranscriptTranslations).values({ meetingId: input.id, userId: ctx.auth.user.id, targetLanguage: input.targetLanguage, status: "pending", sourceHash, segments: [], summary: null, error: null, attemptCount: 1, requestedAt: now, createdAt: now, updatedAt: now }).onConflictDoUpdate({ target: [meetingTranscriptTranslations.meetingId, meetingTranscriptTranslations.targetLanguage], set: { userId: ctx.auth.user.id, status: "pending", sourceHash, segments: [], summary: null, error: null, attemptCount: sql`${meetingTranscriptTranslations.attemptCount} + 1`, requestedAt: now, startedAt: null, completedAt: null, updatedAt: now }, setWhere: or(eq(meetingTranscriptTranslations.status, "failed"), eq(meetingTranscriptTranslations.status, "completed"), ne(meetingTranscriptTranslations.sourceHash, sourceHash), lt(meetingTranscriptTranslations.updatedAt, new Date(Date.now() - 15 * 60 * 1000))) }).returning();
+        if (!claimed) { const [current] = await db.select().from(meetingTranscriptTranslations).where(and(eq(meetingTranscriptTranslations.meetingId, input.id), eq(meetingTranscriptTranslations.targetLanguage, input.targetLanguage))).limit(1); return { status: current?.status ?? "pending", reused: true }; }
+        try { await inngest.send({ id: `transcript-translation-${claimed.id}-${claimed.attemptCount}`, name: "meetings/translate", data: { translationId: claimed.id, meetingId: input.id, userId: ctx.auth.user.id, targetLanguage: input.targetLanguage as TranslationLanguageCode, sourceHash, attemptCount: claimed.attemptCount } }); }
+        catch { await db.update(meetingTranscriptTranslations).set({ status: "failed", error: "Translation could not be queued. Please retry.", updatedAt: new Date() }).where(and(eq(meetingTranscriptTranslations.id, claimed.id), eq(meetingTranscriptTranslations.sourceHash, sourceHash), eq(meetingTranscriptTranslations.attemptCount, claimed.attemptCount), eq(meetingTranscriptTranslations.status, "pending"))); throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Translation could not be queued. Please retry." }); }
+        return { status: "pending" as const, reused: false };
+      }),
+    };
+    
 export const meetingsRouter = createTRPCRouter({
+  ...transcriptTranslationProcedures,
   retrySummaryProcessing: protectedProcedure
     .input(z.object({ id: z.string() }))
     .mutation(async ({ ctx, input }) => {

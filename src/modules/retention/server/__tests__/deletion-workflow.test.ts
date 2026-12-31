@@ -568,6 +568,53 @@ describe("authorization, legal hold, and cancellation", () => {
     );
   });
 
+  it("keeps partial failure retryable when asset redaction cleanup fails", async () => {
+    const harness = createTestHarness();
+    harness.meetings.set("mtg-1", {
+      id: "mtg-1",
+      userId: "user-1",
+      name: "Board Sync",
+      status: "completed",
+      legalHold: false,
+      endedAt: new Date("2026-12-01T00:00:00.000Z"),
+      createdAt: new Date("2026-12-01T00:00:00.000Z"),
+      transcriptUrl: "https://stream/t.jsonl",
+      recordingUrl: "https://stream/r.mp4",
+      summary: "Summary",
+      transcriptPurgedAt: null,
+      recordingPurgedAt: null,
+      redactedAt: null,
+    });
+    addManualRequest(harness, { scope: "assets" });
+    const failingStore: RetentionDeletionStore = {
+      ...harness.store,
+      async redactMeetingAssets() {
+        throw new Error("translation cleanup failed");
+      },
+    };
+    const provider: StreamAssetDeleter = {
+      async deleteTranscriptions() {
+        return { deletedCount: 1 };
+      },
+      async deleteRecordings() {
+        throw new Error("Stream 503 unavailable");
+      },
+      async deleteChatChannel() {
+        return { deleted: true };
+      },
+      async deleteCall() {
+        return { deleted: true };
+      },
+    };
+    const result = await executeDeletionRequest(
+      { store: failingStore, provider },
+      { requestId: "manual-1", userId: "user-1" }
+    );
+    assert.equal(result.request?.status, "partial_failure");
+    assert.match(result.request?.lastError ?? "", /translation cleanup failed/);
+    assert.equal(harness.requests.get("manual-1")?.status, "partial_failure");
+  });
+
   it("cancels pending or partial_failure requests and rejects cancelling completed ones", async () => {
     const harness = createTestHarness();
     addManualRequest(harness, { id: "req-pending", status: "pending" });

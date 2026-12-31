@@ -3,7 +3,7 @@ import { inngest } from "@/inngest/client";
 import {
   deliverWebhook,
   meetingsDeletionProcessor,
-  meetingsProcessing,
+  meetingsProcessing, meetingsTranscriptTranslation,
   meetingsRetentionSweep,
   meetingsRetentionUserSweep,
   recoverStaleWebhooks,
@@ -13,7 +13,7 @@ import {
 export const { GET, POST, PUT } = serve({
   client: inngest,
   functions: [
-    meetingsProcessing,
+    meetingsProcessing, meetingsTranscriptTranslation,
     meetingsDeletionProcessor,
     meetingsRetentionSweep,
     meetingsRetentionUserSweep,

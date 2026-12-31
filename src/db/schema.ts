@@ -1,4 +1,5 @@
 import { nanoid } from "nanoid";
+import type { TranslatedSegment } from "@/modules/meetings/translation";
 import { sql } from "drizzle-orm";
 import {
   pgTable,
@@ -892,3 +893,25 @@ export const emailNotificationPreferences = pgTable(
     uniqueIndex("email_notification_preferences_user_idx").on(table.userId),
   ]
 );
+
+export const meetingTranscriptTranslationStatus = pgEnum("meeting_transcript_translation_status", ["pending", "processing", "completed", "failed"]);
+export const meetingTranscriptTranslations = pgTable("meeting_transcript_translations", {
+  id: text("id").primaryKey().$defaultFn(() => nanoid()),
+  meetingId: text("meeting_id").notNull().references(() => meetings.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  targetLanguage: text("target_language").notNull(),
+  status: meetingTranscriptTranslationStatus("status").notNull().default("pending"),
+  sourceHash: text("source_hash").notNull(),
+  segments: jsonb("segments").$type<TranslatedSegment[]>().notNull().default([]),
+  summary: text("summary"), error: text("error"),
+  attemptCount: integer("attempt_count").notNull().default(0),
+  requestedAt: timestamp("requested_at").notNull().defaultNow(),
+  startedAt: timestamp("started_at"), completedAt: timestamp("completed_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("meeting_transcript_translations_meeting_language_unique").on(table.meetingId, table.targetLanguage),
+  index("meeting_transcript_translations_user_status_idx").on(table.userId, table.status),
+  check("meeting_transcript_translations_language_check", sql`${table.targetLanguage} IN ('en','es','hi','fr','de','pt','ja','ar')`),
+  check("meeting_transcript_translations_attempt_check", sql`${table.attemptCount} >= 0`),
+]);

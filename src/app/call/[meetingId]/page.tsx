@@ -26,7 +26,7 @@ const Page = async ({ params }: Props) => {
 
   const queryClient = getQueryClient();
   void queryClient.prefetchQuery(
-    trpc.meetings.getOne.queryOptions({ id: meetingId })
+    trpc.meetings.getCallDetails.queryOptions({ id: meetingId })
   );
 
   return <HydrationBoundary state={dehydrate(queryClient)}>

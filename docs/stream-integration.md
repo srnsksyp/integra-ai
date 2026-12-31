@@ -331,3 +331,44 @@ For the Stream clients specifically, the required pairs are `NEXT_PUBLIC_STREAM_
 - [ ] Sign in, join a Video meeting, and verify call lifecycle, transcription and recording delivery.
 - [ ] Open a completed meeting's Ask AI tab and verify that Chat connects and receives a reply.
 - [ ] Keep `.env.local` private; never commit or paste secrets into logs, issues or documentation.
+
+## Live in-call text chat (issue #61)
+
+The live chat uses the dedicated `live_call` channel type and channel ID
+`live-<meetingId>`, separate from the completed-meeting `messaging` channel.
+Set up this type in the Stream Chat dashboard (or using an authenticated
+server SDK) **before enabling the feature**. Do not change the existing
+`messaging` type. Configure `channel_member` with `read-channel` and
+`create-message` only (optional owner-message editing/deletion, links or
+typing/read events may be added). Clear grants for non-member roles, including
+`user`, `guest`, `anonymous`, and any custom client roles; regular users
+must not have admin privileges. Disable attachments/uploads. The server
+checks the returned type grants before issuing membership or generating AI
+replies and refuses unsafe/missing configuration. Do not install channel-level
+grant overrides; these can override the type grants.
+
+The app checks the signed-in user's ID against the current Stream Video
+session, verifies the meeting is active with its assigned agent, and checks
+media policy and deletion state. It then adds that user as a channel member
+and issues a 15-minute token. Nonmembers cannot read/send with ordinary
+Stream user tokens under the configured grants. An invited Stream Video
+member or existing participant can access the narrow call view without
+gaining access to the owner's meeting record. A participant must be in the
+active call before preparing chat. Membership is removed on the last session
+of a user leaving, and the room is frozen and emptied on call end.
+
+Live AI replies use OPENAI_CHAT_MODEL (the existing chat model helper),
+PII redaction, the existing per-meeting/per-user rate limit, a persistent
+message-ID claim, and pre/post policy/participation checks. A claimed message
+is not generated again after an uncertain provider failure or failed send:
+this intentionally favors at-most-once paid requests over retrying a lost
+reply; the user can send a new message if needed.
+
+For integration verification, use a non-production Stream app and two
+authenticated humans with explicit Video membership in the same meeting.
+Confirm that both can open the live panel, send and read messages, and receive
+an AI reply from the configured agent. Attempt direct access with a third
+nonmember token and a participant of a different meeting; both must be denied.
+Verify leave/end revocation, a revoked policy, duplicate delivery with the
+same message ID, PII redaction and the quota limit. The automated tests use
+mocked dependencies and do not replace this provider-backed verification.

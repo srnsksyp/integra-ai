@@ -52,6 +52,8 @@ import { bulkCancelMeetings, bulkDeleteMeetings } from "./bulk-actions";
 import { streamChat } from "@/lib/stream-chat";
 import { fetchTranscriptText, parseTranscript, TranscriptError } from "./fetch-transcript";
 import { withRegularStreamRole } from "./stream-user";
+import { prepareLiveChatMembership } from "./live-chat-server";
+import { canOpenCallView } from "./live-chat-access";
 import { toTranscriptTRPCError } from "./transcript-trpc-error";
 import { inngest } from "@/inngest/client";
 import { SUMMARY_FAILURE_MESSAGE } from "../utils/summary-processing";
@@ -284,6 +286,32 @@ export const meetingsRouter = createTRPCRouter({
       });
 
       return { status: "processing" as const };
+    }),
+  getCallDetails: protectedProcedure
+    .input(z.object({ id: z.string().min(1).max(128) }))
+    .query(async ({ ctx, input }) => {
+      const [row] = await db.select({
+        meeting: { id: meetings.id, name: meetings.name, status: meetings.status, userId: meetings.userId, agentId: meetings.agentId },
+        agent: { id: agents.id, name: agents.name },
+      }).from(meetings)
+        .leftJoin(agents, and(eq(meetings.agentId, agents.id), eq(meetings.userId, agents.userId)))
+        .where(eq(meetings.id, input.id));
+      if (!row) throw new TRPCError({ code: "NOT_FOUND" });
+      const userId = ctx.auth.user.id;
+      if (row.meeting.userId !== userId) {
+        const { call, members } = await streamVideo.video.call("default", input.id).get();
+        if (!canOpenCallView(row.meeting, userId, members, call.session?.ended_at ? undefined : call.session?.participants)) {
+          throw new TRPCError({ code: "NOT_FOUND" });
+        }
+      }
+      return { id: row.meeting.id, name: row.meeting.name, status: row.meeting.status, agent: row.agent };
+    }),
+  prepareLiveChat: protectedProcedure
+    .input(z.object({ meetingId: z.string().min(1).max(128) }))
+    .mutation(async ({ ctx, input }) => {
+      const result = await prepareLiveChatMembership(input.meetingId, ctx.auth.user.id);
+      if (!result) throw new TRPCError({ code: "NOT_FOUND" });
+      return result;
     }),
   generateChatToken: protectedProcedure.mutation(async ({ ctx }) => {
     const now = Math.floor(Date.now() / 1000);

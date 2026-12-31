@@ -20,6 +20,9 @@ import {
   user,
   webhookEvents,
 } from "@/db/schema";
+import { authorizeLiveChatMessage, revokeLiveChatMembership } from "@/modules/meetings/server/live-chat-server";
+import { processLiveChatReply } from "@/modules/meetings/server/live-chat-reply";
+import { LIVE_CHAT_CHANNEL_TYPE } from "@/modules/meetings/utils/live-chat-config";
 import { reserveAskAiReply } from "@/modules/meetings/server/ask-ai-rate-limit";
 import { applyRetentionGuardedMediaWebhook } from "@/modules/retention/server/webhook-guard";
 import { processWebhookOnce, type RunEffect, webhookEventId } from "@/modules/meetings/server/webhook-events";
@@ -276,6 +279,11 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
     if (shouldEndCall) {
       await runEffect("end-call", () => call.end());
     }
+    if (!callDetails.session?.participants?.some((participant) =>
+      participant.user.id === event.participant.user.id &&
+      participant.user_session_id !== event.participant.user_session_id)) {
+      await revokeLiveChatMembership(meetingId, event.participant.user.id);
+    }
   } else if (eventType === "call.session_ended") {
     const event = payload as CallEndedEvent;
     const meetingId = event.call.custom?.meetingId;
@@ -300,6 +308,7 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
         idempotencyKey: `meeting.ended:${endedMeeting.id}:${eventId}`,
       });
     }
+    await revokeLiveChatMembership(meetingId);
   } else if (eventType === "call.transcription_ready") {
     const event = payload as CallTranscriptionReadyEvent;
     const meetingId = event.call_cid?.split(":")[1]?.trim();
@@ -415,6 +424,33 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
         { error: "Missing required field" },
         { status: 400 }
       );
+    }
+
+    if (event.channel_type === LIVE_CHAT_CHANNEL_TYPE) {
+      if (!channelId.startsWith("live-") || !event.message.id ||
+          (event.message.user?.id && event.message.user.id !== userId)) {
+        return NextResponse.json({ status: "skipped" });
+      }
+      const meetingId = channelId.slice(5);
+      await processLiveChatReply({ meetingId, messageId: event.message.id, text }, {
+        authorize: () => authorizeLiveChatMessage(meetingId, userId),
+        reserve: (key) => reserveAskAiReply(db, meetingId, userId, key),
+        claim: (key) => webhookStore.claim(key),
+        generate: async (messages) => {
+          const response = await openaiClient.chat.completions.create({
+            model: openaiModels.chat,
+            max_completion_tokens: 500,
+            messages,
+          }, { maxRetries: 0 });
+          return response.choices[0]?.message.content ?? null;
+        },
+        send: (context, reply, id) => streamChat.channel(LIVE_CHAT_CHANNEL_TYPE, channelId).sendMessage({
+          id,
+          text: reply,
+          user: { id: context.agentId, name: context.agentName },
+        }),
+      });
+      return NextResponse.json({ status: "ok" });
     }
 
     const [existingMeeting] = await db

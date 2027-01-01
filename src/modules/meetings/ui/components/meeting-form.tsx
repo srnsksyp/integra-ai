@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DEFAULT_SUMMARY_STYLE, SUMMARY_TEMPLATES, getSummaryTemplate } from "@/inngest/summary-templates";
 import { toast } from "sonner";
 import { useState } from "react";
 import { format } from "date-fns";
@@ -142,6 +143,7 @@ export const MeetingForm = ({
       agentId: initialValues?.agentId ?? defaultAgent?.id ?? "",
       agenda: initialValues?.agenda ?? "",
       scheduledAt: initialValues?.scheduledAt ?? null,
+      summaryStyle: initialValues?.summaryStyle ?? DEFAULT_SUMMARY_STYLE,
       recurrence: null,
       recurrenceEndsAt: null,
     },
@@ -165,6 +167,23 @@ export const MeetingForm = ({
     <NewAgentDialog open={openNewAgentDialog} onOpenChange={setOpenNewAgentDialog} />
       <Form {...form}>
         <form className="space-y-4" onSubmit={form.handleSubmit(onSubmit)}>
+          {!isEdit && (
+            <FormField name="summaryStyle" control={form.control} render={({ field }) => (
+              <FormItem>
+                <FormLabel>Summary template</FormLabel>
+                <Select value={field.value ?? DEFAULT_SUMMARY_STYLE} onValueChange={field.onChange} disabled={isPending}>
+                  <FormControl><SelectTrigger><SelectValue /></SelectTrigger></FormControl>
+                  <SelectContent>
+                    {SUMMARY_TEMPLATES.map((template) => (
+                      <SelectItem key={template.id} value={template.id}>{template.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <FormDescription>{getSummaryTemplate(field.value).description}</FormDescription>
+                <FormMessage />
+              </FormItem>
+            )} />
+          )}
           <FormField
             name="name"
             control={form.control}

@@ -38,12 +38,14 @@ The background workflow is triggered by the `meetings/processing` event.
 
 ### Event Payload
 
-`event.data` contains two string fields:
+`event.data` contains the following fields:
 
 | Field | Type | Description |
 |---|---|---|
 | `meetingId` | `string` | ID of the target row in the `meetings` table ([`src/db/schema.ts`](../src/db/schema.ts)). |
-| `transcriptUrl` | `string` | URL pointing to the Stream-hosted JSONL transcript. |
+| `transcriptUrl` | `string` | Current stored URL pointing to the Stream-hosted JSONL transcript; the workflow reads the latest retained URL when fetching. |
+| `runId` | `string` (optional for legacy events) | Current claimed `summaryRunId` for the meeting. Omit only for a legacy row with a null run ID. |
+| `summaryStyle` | `string` (optional) | Selected summary template; defaults to the stored style. |
 
 Example event payload:
 
@@ -52,7 +54,8 @@ Example event payload:
   "name": "meetings/processing",
   "data": {
     "meetingId": "meeting_example_id",
-    "transcriptUrl": "https://example.com/path/to/transcript.jsonl"
+    "transcriptUrl": "https://example.com/path/to/transcript.jsonl",
+    "runId": "current-stored-summary-run-id"
   }
 }
 ```
@@ -62,10 +65,10 @@ Example event payload:
 1. **Automatic dispatch from Stream webhook ([`src/app/api/webhook/route.ts`](../src/app/api/webhook/route.ts)):**
    - When `POST /api/webhook` receives a signature-verified `call.transcription_ready` event, it extracts `meetingId` from `event.call_cid` (`call_cid?.split(":")[1]?.trim()`) and `transcriptUrl` from `event.call_transcription?.url?.trim()`, returning HTTP `400` if either value is missing.
    - It updates `meetings.transcriptUrl` for that meeting (returning HTTP `404` if no matching meeting exists). The webhook does not fetch or validate the transcript URL before saving it.
-   - It sends the `meetings/processing` event via `inngest.send` with `{ meetingId: updatedMeeting.id, transcriptUrl }`.
+   - It claims the run and sends the `meetings/processing` event with the stored run ID.
    - Note that the meeting's `status` transitions from `"active"` to `"processing"` earlier when `call.session_ended` is received; `call.transcription_ready` does not change `status`.
 2. **Manual dispatch from `meetings.retrySummaryProcessing` ([`src/modules/meetings/server/procedures.ts`](../src/modules/meetings/server/procedures.ts)):**
-   - When a user retries an eligible failed summary via the protected tRPC mutation `meetings.retrySummaryProcessing`, the server atomically moves the meeting back to `"processing"` and sends the same `meetings/processing` event with `{ meetingId: claimedMeeting.id, transcriptUrl: claimedMeeting.transcriptUrl }`.
+   - When a user retries an eligible failed summary via the protected tRPC mutation `meetings.retrySummaryProcessing`, the server atomically moves the meeting back to `"processing"` and sends the same `meetings/processing` event with `{ meetingId: claimedMeeting.id, transcriptUrl: claimedMeeting.transcriptUrl, runId, summaryStyle }`.
 
 ## Processing Workflow
 
@@ -93,7 +96,7 @@ flowchart TD
 ### Step-by-Step Execution
 
 1. **`fetch-transcript` (`step.run`):**
-   - Fetches `event.data.transcriptUrl`.
+   - Fetches the latest stored transcript URL for the current run; a signed URL refresh does not invalidate the run.
    - Uses `fetchTranscriptText` with a 30 second timeout for the whole download and a 2 MiB limit (`MAX_TRANSCRIPT_BYTES`), which keeps each step's output below Inngest's 4 MiB limit.
    - Throws `Transcript fetch failed with status <status>` for a non-2xx response and `Transcript response was empty` for an empty file. These, timeouts, and network failures are retried by Inngest.
    - An oversized file throws `NonRetriableError`, so the run fails at once and `onFailure` marks the meeting as failed.
@@ -131,10 +134,7 @@ flowchart TD
 1. **Error logging:** Calls `console.error("Meeting summary generation failed", { meetingId, error })` with `event.data.event.data.meetingId` and the error message.
 2. **Conditional meeting update:** Updates the `meetings` table only where:
    ```ts
-   and(
-     eq(meetings.id, event.data.event.data.meetingId),
-     eq(meetings.status, "processing")
-   )
+   summaryRunWhere(event.data.event.data)
    ```
 3. **Status and summary update:** Sets `status` to `"cancelled"` and `summary` to `SUMMARY_FAILURE_MESSAGE`, whose exact string is:
    ```text
@@ -153,8 +153,8 @@ The `meetings.retrySummaryProcessing` tRPC mutation in [`src/modules/meetings/se
    - Rejects `"processing"` meetings with `CONFLICT` (`"Summary processing is already in progress"`).
    - Requires **both** `meeting.summary === SUMMARY_FAILURE_MESSAGE` (`"Summary generation failed. Please retry."`) **and** a non-empty `meeting.transcriptUrl`; otherwise throws `BAD_REQUEST` (`"This meeting cannot be retried"`). Meetings cancelled via `meetings.cancel` do not carry `SUMMARY_FAILURE_MESSAGE` and cannot be retried.
 3. **Atomic claim update:** Performs a conditional `UPDATE` setting `{ status: "processing", summary: null }` where `id`, `userId`, `status === "cancelled"`, and `summary === SUMMARY_FAILURE_MESSAGE` all match. If another request already claimed the row (no row returned), it throws `CONFLICT` (`"Summary processing is already in progress"`).
-4. **Event dispatch:** Sends the same `meetings/processing` event with `{ meetingId: claimedMeeting.id, transcriptUrl: claimedMeeting.transcriptUrl }` and returns `{ status: "processing" }`.
-5. **Dispatch failure recovery:** If `inngest.send` throws, a `catch` block runs a compensating update restoring `{ status: "cancelled", summary: SUMMARY_FAILURE_MESSAGE }` (guarded by `id` and `status === "processing"`), logs `"Failed to dispatch meeting summary retry"`, and throws `INTERNAL_SERVER_ERROR` (`"Unable to retry summary processing"`).
+4. **Event dispatch:** Sends the same `meetings/processing` event with `{ meetingId: claimedMeeting.id, transcriptUrl: claimedMeeting.transcriptUrl, runId, summaryStyle }` and returns `{ status: "processing" }`.
+5. **Dispatch failure recovery:** If `inngest.send` throws, a `catch` block runs a compensating update restoring `{ status: "cancelled", summary: SUMMARY_FAILURE_MESSAGE }` (guarded by meeting ID, processing status, run ID, and retention markers), logs `"Failed to dispatch meeting summary retry"`, and throws `INTERNAL_SERVER_ERROR` (`"Unable to retry summary processing"`).
 
 ## Local Development and Debugging
 
@@ -211,7 +211,8 @@ Next.js and the Inngest Dev Server must run in **two separate terminals**:
      "name": "meetings/processing",
      "data": {
        "meetingId": "your-dev-meeting-id",
-       "transcriptUrl": "https://your-reachable-test-host/transcript.jsonl"
+       "transcriptUrl": "https://your-reachable-test-host/transcript.jsonl",
+       "runId": "current-stored-summary-run-id"
      }
    }
    ```
@@ -223,8 +224,8 @@ Next.js and the Inngest Dev Server must run in **two separate terminals**:
 For the full workflow to complete and persist a summary:
 
 - **Existing development meeting ID:** `meetingId` must match a row in `meetings` in your development database.
-- **Compatible meeting status:** Both `save-summary` and `onFailure` filter by `status = "processing"`. If your test meeting is in `"upcoming"`, `"active"`, `"completed"`, or `"cancelled"`, the workflow will still run, but the final database update will match zero rows and leave the meeting record unchanged.
-- **Reachable transcript URL:** `transcriptUrl` must be reachable over HTTP from the local Next.js server (`fetch`) and return a `2xx` status code.
+- **Compatible meeting status and run ID:** The meeting must be `processing` and the payload `runId` must match its current stored `summaryRunId` (omit only for legacy rows whose run ID is null). Purged, redacted, or stale runs are skipped.
+- **Reachable transcript URL:** Set `transcriptUrl` to the URL currently stored for the test meeting. The workflow fetches the latest stored URL, which must be reachable over HTTP from the local Next.js server and return a `2xx` status code.
 - **Valid, non-empty JSONL response:** The response body must contain one or more newline-delimited JSON objects matching `StreamTranscriptItem`:
   ```jsonl
   {"speaker_id":"dev-user-id","type":"speech","text":"Let's review the sprint goals.","start_ts":1000,"stop_ts":4500}
@@ -245,3 +246,32 @@ For the full workflow to complete and persist a summary:
 | [`src/modules/meetings/types.ts`](../src/modules/meetings/types.ts) | Defines `MeetingStatus` and `StreamTranscriptItem`. |
 | [`src/db/schema.ts`](../src/db/schema.ts) | Defines the `meetingStatus` enum and `meetings`, `user`, and `agents` tables. |
 | [`src/db/index.ts`](../src/db/index.ts) | Initializes the Drizzle Neon HTTP client using `DATABASE_URL`. |
+
+### Summary templates and regeneration
+
+Choose General, Executive brief, Technical interview, Standup notes or Study
+guide when creating a meeting (including recurring series), or regenerate a
+completed meeting's summary with a different template. Apply
+`drizzle/0014_summary_templates.sql` before deploying this feature. Existing
+meetings and events default to General; no new dependencies or secrets are
+required.
+
+Regeneration claims a completed, owner-scoped meeting with an available
+transcript in one conditional database update. Its unique run ID fences
+late events and failures independently of signed transcript URL refreshes. If
+event dispatch fails, the guarded rollback restores the previous completed
+summary and template when the database write succeeds. If dispatch and rollback
+both fail, the existing ten-minute reconciliation job marks claimed runs with
+retained transcripts and no row updates for 60 minutes as retryable failures.
+The retry path benefits from the same recovery; stale jobs cannot overwrite a
+newly claimed run. If generation fails after dispatch, the
+existing Retry Summary action retries the chosen template without losing the
+transcript. Regeneration does not repeat decision/risk extraction or
+post-meeting notifications for the same transcript.
+
+To verify with configured development services, run the app and
+`npx inngest-cli@latest dev`. Create a meeting in a non-General template,
+complete it, regenerate it with another template, and verify that concurrent
+requests produce a conflict. Simulate a dispatch failure and then a model
+failure; verify rollback and retry, respectively, and confirm that the
+transcript remains available.

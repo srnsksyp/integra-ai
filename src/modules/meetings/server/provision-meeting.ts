@@ -1,3 +1,4 @@
+import type { SummaryStyle } from "@/inngest/summary-templates";
 import { TRPCError } from "@trpc/server";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
@@ -15,6 +16,7 @@ export interface ProvisionMeetingInput {
   agentId: string;
   name: string;
   agenda?: string | null;
+  summaryStyle?: SummaryStyle;
   scheduledAt?: Date | null;
   seriesId?: string | null;
   occurrenceKey?: string | null;
@@ -42,6 +44,7 @@ export async function provisionMeeting(input: ProvisionMeetingInput) {
         id: input.id,
         name: input.name,
         agenda: input.agenda ?? null,
+        summaryStyle: input.summaryStyle,
         userId: input.userId,
         agentId: input.agentId,
         scheduledAt: input.scheduledAt ?? null,

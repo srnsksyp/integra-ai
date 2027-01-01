@@ -5,6 +5,8 @@ export const TRANSCRIPT_TIMEOUT_MESSAGE =
   "Transcript was not received in time. Transcription may have been disabled or failed — if a transcript becomes available later, processing will resume or can be retried.";
 
 export const PROCESSING_TIMEOUT_MS = 30 * 60 * 1000;
+// Allow a claimed summary run time for provider/model retries before recovery.
+export const SUMMARY_RUN_TIMEOUT_MS = 60 * 60 * 1000;
 
 export const RETRYABLE_FAILURE_MESSAGES = [
   SUMMARY_FAILURE_MESSAGE,

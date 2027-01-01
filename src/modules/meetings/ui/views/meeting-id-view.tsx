@@ -52,7 +52,9 @@ export const MeetingIdView = ({ meetingId }: Props) => {
   );
 
   const { data } = useSuspenseQuery(
-    trpc.meetings.getOne.queryOptions({ id: meetingId })
+    trpc.meetings.getOne.queryOptions({ id: meetingId }, {
+      refetchInterval: (query) => query.state.data?.status === "processing" ? 3000 : false,
+    })
   );
 
   const deletionRequestsQuery = useQuery(

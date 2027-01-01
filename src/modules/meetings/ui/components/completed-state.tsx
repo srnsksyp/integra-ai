@@ -30,6 +30,13 @@ import {
   UsersIcon,
 } from "lucide-react";
 
+import { SUMMARY_TEMPLATES, getSummaryTemplate, type SummaryStyle } from "@/inngest/summary-templates";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { useTRPC } from "@/trpc/client";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarImage } from "@/components/ui/avatar";
@@ -129,6 +136,22 @@ export const CompletedState = ({ data }: Props) => {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState("summary");
+  const [summaryStyle, setSummaryStyle] = useState<SummaryStyle>(data.summaryStyle);
+  const [regenerationOpen, setRegenerationOpen] = useState(false);
+  const regenerateSummary = useMutation(trpc.meetings.regenerateSummary.mutationOptions({
+    onSuccess: async () => {
+      toast.success("Summary regeneration started");
+      await Promise.all([
+        queryClient.invalidateQueries(trpc.meetings.getOne.queryOptions({ id: data.id })),
+        queryClient.invalidateQueries(trpc.meetings.getMany.pathFilter()),
+      ]);
+    },
+    onError: async (error) => {
+      toast.error(error.message);
+      await queryClient.invalidateQueries(trpc.meetings.getOne.queryOptions({ id: data.id }));
+    },
+  }));
+
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [pendingSearchFocus, setPendingSearchFocus] = useState(false);
   const [currentTimeMs, setCurrentTimeMs] = useState<number | null>(null);
@@ -734,7 +757,7 @@ export const CompletedState = ({ data }: Props) => {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex gap-x-2 items-center">
                   <SparklesIcon className="size-4" />
-                  <p>General summary</p>
+                  <p>{getSummaryTemplate(data.summaryStyle).label} summary</p>
                 </div>
                 <Button
                   type="button"
@@ -747,6 +770,45 @@ export const CompletedState = ({ data }: Props) => {
                   Copy summary
                 </Button>
               </div>
+
+              {data.hasTranscript && !data.transcriptPurgedAt && !data.redactedAt && (
+                <AlertDialog open={regenerationOpen} onOpenChange={setRegenerationOpen}>
+                  <AlertDialogTrigger asChild>
+                    <Button type="button" variant="outline" disabled={regenerateSummary.isPending}>
+                      <RefreshCwIcon className={regenerateSummary.isPending ? "animate-spin" : undefined} aria-hidden="true" />
+                      {regenerateSummary.isPending ? "Starting regeneration…" : "Regenerate summary"}
+                    </Button>
+                  </AlertDialogTrigger>
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>Regenerate meeting summary?</AlertDialogTitle>
+                      <AlertDialogDescription>
+                        The existing transcript will be used again. This replaces the current summary;
+                        if generation fails, you can retry it.
+                      </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <div className="space-y-2">
+                      <label htmlFor="regenerate-summary-style" className="text-sm font-medium">Summary template</label>
+                      <Select value={summaryStyle} onValueChange={(value) => setSummaryStyle(getSummaryTemplate(value).id)}>
+                        <SelectTrigger id="regenerate-summary-style"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          {SUMMARY_TEMPLATES.map((template) => (
+                            <SelectItem key={template.id} value={template.id}>{template.label}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <p className="text-sm text-muted-foreground">{getSummaryTemplate(summaryStyle).description}</p>
+                    </div>
+                    <AlertDialogFooter>
+                      <AlertDialogCancel>Cancel</AlertDialogCancel>
+                      <AlertDialogAction disabled={regenerateSummary.isPending}
+                        onClick={() => regenerateSummary.mutate({ id: data.id, summaryStyle })}>
+                        Regenerate
+                      </AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
+              )}
 
               <Badge
                 variant="outline"

@@ -58,7 +58,11 @@ import { withRegularStreamRole } from "./stream-user";
 import { generateJoinToken } from "./meeting-join-authorization";
 import { toTranscriptTRPCError } from "./transcript-trpc-error";
 import { inngest } from "@/inngest/client";
+import { SUMMARY_STYLE_IDS, DEFAULT_SUMMARY_STYLE } from "@/inngest/summary-templates";
+import { regenerationClaimWhere, summaryRunWhere } from "./summary-run";
+import type { SummaryProcessingEvent } from "@/inngest/summary-processing-event";
 import { canRetrySummary } from "../utils/summary-processing";
+import { dispatchClaimedSummary, regenerationEligibility } from "../utils/summary-regeneration";
 import {
   computeSpeakerAnalytics,
   UNKNOWN_SPEAKER_ID,
@@ -230,9 +234,9 @@ export const meetingsRouter = createTRPCRouter({
       if (input.recurrenceEndsAt && new Date(input.recurrenceEndsAt) < new Date(input.scheduledAt)) throw new TRPCError({ code: "BAD_REQUEST", message: "Series end must be after its start" });
       const localParts = new Intl.DateTimeFormat("en-US", { timeZone: input.timezone, day: "numeric" }).formatToParts(new Date(input.scheduledAt));
       const recurrenceDay = Number(localParts.find((part) => part.type === "day")?.value);
-      const [series] = await db.insert(meetingSeries).values({ userId: ctx.auth.user.id, agentId: input.agentId, name: input.name, agenda: input.agenda ?? null, recurrence: input.recurrence, recurrenceDay, startsAt: new Date(input.scheduledAt), timezone: input.timezone, endsAt: input.recurrenceEndsAt ? new Date(input.recurrenceEndsAt) : null }).returning();
+      const [series] = await db.insert(meetingSeries).values({ userId: ctx.auth.user.id, agentId: input.agentId, name: input.name, agenda: input.agenda ?? null, summaryStyle: input.summaryStyle, recurrence: input.recurrence, recurrenceDay, startsAt: new Date(input.scheduledAt), timezone: input.timezone, endsAt: input.recurrenceEndsAt ? new Date(input.recurrenceEndsAt) : null }).returning();
       const initialKey = new Date(input.scheduledAt).toISOString();
-      await provisionMeeting({ id: `${series.id}:${initialKey}`, userId: ctx.auth.user.id, agentId: input.agentId, name: input.name, agenda: input.agenda, scheduledAt: new Date(input.scheduledAt), seriesId: series.id, occurrenceKey: initialKey, originalOccurrenceKey: initialKey });
+      await provisionMeeting({ id: `${series.id}:${initialKey}`, userId: ctx.auth.user.id, agentId: input.agentId, name: input.name, agenda: input.agenda, summaryStyle: series.summaryStyle, scheduledAt: new Date(input.scheduledAt), seriesId: series.id, occurrenceKey: initialKey, originalOccurrenceKey: initialKey });
       return series;
     }),
   getSeries: protectedProcedure.input(z.object({ id: z.string().min(1) })).query(async ({ ctx, input }) => {
@@ -267,7 +271,7 @@ export const meetingsRouter = createTRPCRouter({
       const end = series.endsAt && new Date(series.endsAt) < new Date(Date.now() + 30 * 86400000) ? new Date(series.endsAt) : new Date(Date.now() + 30 * 86400000);
       const rows = []; let cursor = new Date(series.startsAt);
       while (cursor < cutoff) cursor = nextOccurrenceInTimeZone(cursor, series.recurrence as Recurrence, series.timezone, series.recurrenceDay ?? undefined);
-      while (cursor <= end && rows.length < 366) { const key = occurrenceKey(cursor); rows.push({ id: nanoid(), name: series.name, agenda: series.agenda, userId: series.userId, agentId: series.agentId, scheduledAt: new Date(cursor), seriesId: series.id, occurrenceKey: key, originalOccurrenceKey: key, occurrenceModified: false }); cursor = nextOccurrenceInTimeZone(cursor, series.recurrence as Recurrence, series.timezone, series.recurrenceDay ?? undefined); }
+      while (cursor <= end && rows.length < 366) { const key = occurrenceKey(cursor); rows.push({ id: nanoid(), name: series.name, agenda: series.agenda, summaryStyle: series.summaryStyle, userId: series.userId, agentId: series.agentId, scheduledAt: new Date(cursor), seriesId: series.id, occurrenceKey: key, originalOccurrenceKey: key, occurrenceModified: false }); cursor = nextOccurrenceInTimeZone(cursor, series.recurrence as Recurrence, series.timezone, series.recurrenceDay ?? undefined); }
       if (rows.length) await tx.insert(meetings).values(rows).onConflictDoNothing({ target: [meetings.seriesId, meetings.occurrenceKey] });
       return series;
     });
@@ -284,6 +288,56 @@ export const meetingsRouter = createTRPCRouter({
     if (!meeting) throw new TRPCError({ code: "NOT_FOUND", message: "Upcoming occurrence not found" });
     return meeting;
   }),
+  regenerateSummary: protectedProcedure
+    .input(z.object({ id: z.string().min(1), summaryStyle: z.enum(SUMMARY_STYLE_IDS) }))
+    .mutation(async ({ ctx, input }) => {
+      const ownerId = ctx.auth.user.id;
+      const [meeting] = await db.select().from(meetings)
+        .where(and(eq(meetings.id, input.id), eq(meetings.userId, ownerId)));
+      if (!meeting) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Meeting not found" });
+      }
+      const eligibility = regenerationEligibility(meeting);
+      if (eligibility === "conflict") {
+        throw new TRPCError({ code: "CONFLICT", message: "Summary processing is already in progress" });
+      }
+      if (eligibility !== "eligible" || !meeting.transcriptUrl) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "A completed meeting with an available transcript is required" });
+      }
+
+      const runId = nanoid();
+      const eventData: SummaryProcessingEvent = {
+        meetingId: meeting.id,
+        transcriptUrl: meeting.transcriptUrl,
+        summaryStyle: input.summaryStyle,
+        runId,
+      };
+      const [claimed] = await db.update(meetings)
+        .set({ status: "processing", summaryStyle: input.summaryStyle,
+          summaryRunId: runId, summaryRegeneration: true, updatedAt: new Date() })
+        .where(regenerationClaimWhere({
+          meetingId: meeting.id, userId: ownerId, transcriptUrl: eventData.transcriptUrl,
+          previousRunId: meeting.summaryRunId,
+        }))
+        .returning();
+      if (!claimed) {
+        throw new TRPCError({ code: "CONFLICT", message: "The meeting changed before regeneration could start" });
+      }
+
+      const dispatched = await dispatchClaimedSummary(
+        () => inngest.send({ id: runId, name: "meetings/processing", data: { ...eventData } }),
+        // A possibly delivered event cannot modify a later run after rollback.
+        () => db.update(meetings)
+          .set({ status: "completed", summaryStyle: meeting.summaryStyle,
+            summaryRunId: meeting.summaryRunId, summaryRegeneration: meeting.summaryRegeneration,
+            updatedAt: new Date() })
+          .where(summaryRunWhere(eventData))
+      );
+      if (!dispatched) {
+        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Unable to start summary regeneration" });
+      }
+      return { status: "processing" as const };
+    }),
   retrySummaryProcessing: protectedProcedure
     .input(z.object({ id: z.string() }))
     .mutation(async ({ ctx, input }) => {
@@ -301,20 +355,27 @@ export const meetingsRouter = createTRPCRouter({
       if (meeting.status === "processing") {
         throw new TRPCError({ code: "CONFLICT", message: "Summary processing is already in progress" });
       }
-      if (!canRetrySummary(meeting)) {
+      if (!canRetrySummary(meeting) || meeting.transcriptPurgedAt || meeting.redactedAt) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "This meeting cannot be retried" });
       }
 
       const previousSummary = meeting.summary!;
+      const runId = nanoid();
+      const eventData: SummaryProcessingEvent = {
+        meetingId: meeting.id, transcriptUrl: meeting.transcriptUrl!,
+        summaryStyle: meeting.summaryStyle, runId,
+      };
       const [claimedMeeting] = await db
         .update(meetings)
-        .set({ status: "processing", summary: null, updatedAt: new Date() })
+        .set({ status: "processing", summary: null, summaryRunId: runId, updatedAt: new Date() })
         .where(
           and(
             eq(meetings.id, input.id),
             eq(meetings.userId, ctx.auth.user.id),
             eq(meetings.status, "cancelled"),
-            eq(meetings.summary, previousSummary)
+            eq(meetings.summary, previousSummary),
+            eq(meetings.transcriptUrl, eventData.transcriptUrl),
+            isNull(meetings.transcriptPurgedAt), isNull(meetings.redactedAt)
           )
         )
         .returning();
@@ -326,8 +387,9 @@ export const meetingsRouter = createTRPCRouter({
       let inngestEventId: string | undefined;
       try {
         const sendResult = await inngest.send({
+          id: runId,
           name: "meetings/processing",
-          data: { meetingId: claimedMeeting.id, transcriptUrl: claimedMeeting.transcriptUrl },
+          data: { ...eventData },
         });
         const ids = (sendResult as { ids?: unknown[] } | undefined)?.ids;
         if (Array.isArray(ids) && typeof ids[0] === "string") {
@@ -336,13 +398,13 @@ export const meetingsRouter = createTRPCRouter({
       } catch (error) {
         await db
           .update(meetings)
-          .set({ status: "cancelled", summary: previousSummary, updatedAt: new Date() })
-          .where(and(eq(meetings.id, claimedMeeting.id), eq(meetings.status, "processing")));
+          .set({ status: "cancelled", summary: previousSummary, summaryRunId: meeting.summaryRunId, updatedAt: new Date() })
+          .where(summaryRunWhere(eventData));
         console.error("Failed to dispatch meeting summary retry", { meetingId: claimedMeeting.id, error });
         throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Unable to retry summary processing" });
       }
 
-      await emitMeetingWebhookEvent({
+      if (!claimedMeeting.summaryRegeneration) await emitMeetingWebhookEvent({
         eventType: "meeting.processing",
         meeting: claimedMeeting,
         idempotencyKey: buildMeetingWebhookIdempotencyKey({
@@ -1683,6 +1745,9 @@ export const meetingsRouter = createTRPCRouter({
               transcriptUrl: sql`null::text`.as("transcript_url"),
               recordingUrl: sql`null::text`.as("recording_url"),
               summary: sql`null::text`.as("summary"),
+              summaryStyle: sql`${input.summaryStyle ?? DEFAULT_SUMMARY_STYLE}::text`.as("summary_style"),
+              summaryRunId: sql`null::text`.as("summary_run_id"),
+              summaryRegeneration: sql`false`.as("summary_regeneration"),
               createdAt: sql`now()`.as("created_at"),
               updatedAt: sql`now()`.as("updated_at"),
               legalHold: sql`false`.as("legal_hold"),

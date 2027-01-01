@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SUMMARY_STYLE_IDS } from "@/inngest/summary-templates";
 
 import {
   DEFAULT_PAGE,
@@ -36,6 +37,7 @@ export const meetingsInsertSchema = z.object({
     })
     .nullable()
     .optional(),
+  summaryStyle: z.enum(SUMMARY_STYLE_IDS).optional(),
   recurrence: z.enum(["daily", "weekly", "biweekly", "monthly"]).nullable().optional(),
   recurrenceEndsAt: z.string().datetime({ offset: true }).nullable().optional(),
 });

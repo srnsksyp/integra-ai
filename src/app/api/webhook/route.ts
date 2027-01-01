@@ -40,6 +40,7 @@ import {
 } from "@/modules/meetings/server/media-access";
 import { buildMeetingAgentInstructions } from "@/modules/meetings/utils/build-meeting-agent-instructions";
 import { SUMMARY_FAILURE_MESSAGE } from "@/modules/meetings/utils/summary-processing";
+import { summaryRunWhere } from "@/modules/meetings/server/summary-run";
 import { handleTranscriptReady } from "@/modules/meetings/server/transcript-ready";
 import { verifyWebhookApiKey } from "@/lib/webhook-auth";
 import { emitMeetingWebhookEvent } from "@/modules/webhooks/server/emit";
@@ -367,8 +368,10 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
             updatedAt: Date;
             summary?: null;
             endedAt?: Date;
+            summaryRunId: string;
           } = {
             transcriptUrl: nextTranscriptUrl,
+            summaryRunId: eventId,
             status: "processing",
             updatedAt: now,
           };
@@ -407,11 +410,11 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
               updatedAt: now,
             })
             .where(
-              and(
-                eq(meetings.id, targetId),
-                eq(meetings.status, "processing"),
-                eq(meetings.transcriptUrl, claimedTranscriptUrl)
-              )
+              summaryRunWhere({
+                meetingId: targetId,
+                transcriptUrl: claimedTranscriptUrl,
+                runId: eventId,
+              })
             );
         },
       },
@@ -423,6 +426,7 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
             data: {
               meetingId: dispatchedMeetingId,
               transcriptUrl: dispatchedTranscriptUrl,
+              runId: eventId,
             },
           })
         );

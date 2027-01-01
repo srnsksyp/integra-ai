@@ -1,3 +1,4 @@
+import type { SummaryStyle } from "@/inngest/summary-templates";
 import { nanoid } from "nanoid";
 import { sql } from "drizzle-orm";
 import {
@@ -136,6 +137,7 @@ export const meetingSeries = pgTable("meeting_series", {
   userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
   agentId: text("agent_id").references(() => agents.id, { onDelete: "set null" }),
   name: text("name").notNull(), agenda: text("agenda"),
+  summaryStyle: text("summary_style").$type<SummaryStyle>().notNull().default("general"),
   recurrence: meetingRecurrence("recurrence").notNull(),
   recurrenceDay: integer("recurrence_day"),
   startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
@@ -162,6 +164,9 @@ export const meetings = pgTable("meetings", {
   transcriptUrl: text("transcript_url"),
   recordingUrl: text("recording_url"),
   summary: text("summary"),
+  summaryStyle: text("summary_style").$type<SummaryStyle>().notNull().default("general"),
+  summaryRunId: text("summary_run_id"),
+  summaryRegeneration: boolean("summary_regeneration").notNull().default(false),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
   legalHold: boolean("legal_hold").notNull().default(false),

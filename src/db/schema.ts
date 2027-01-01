@@ -7,6 +7,7 @@ import {
   boolean,
   pgEnum,
   real,
+  doublePrecision,
   integer,
   bigint,
   jsonb,
@@ -180,6 +181,27 @@ export const meetings = pgTable("meetings", {
   streamProvisioned: boolean("stream_provisioned").notNull().default(false),
   webhookProvisioned: boolean("webhook_provisioned").notNull().default(false),
 });
+
+export const meetingSearchIndexes = pgTable("meeting_search_indexes", {
+  meetingId: text("meeting_id").primaryKey().references(() => meetings.id, { onDelete: "cascade" }),
+  sourceHash: text("source_hash").notNull(),
+  model: text("model").notNull(),
+  indexedAt: timestamp("indexed_at").notNull().defaultNow(),
+});
+
+export const meetingSearchPassages = pgTable("meeting_search_passages", {
+  meetingId: text("meeting_id").notNull().references(() => meetingSearchIndexes.meetingId, { onDelete: "cascade" }),
+  ordinal: integer("ordinal").notNull(),
+  kind: text("kind").notNull(),
+  excerpt: text("excerpt").notNull(),
+  timestampSeconds: doublePrecision("timestamp_seconds"),
+  embedding: doublePrecision("embedding").array().notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.meetingId, table.ordinal] }),
+  check("meeting_search_passages_kind", sql`${table.kind} IN ('summary', 'transcript')`),
+  check("meeting_search_passages_dimension", sql`cardinality(${table.embedding}) = 1536`),
+  check("meeting_search_passages_timestamp", sql`(${table.kind} = 'summary' AND ${table.timestampSeconds} IS NULL) OR (${table.kind} = 'transcript' AND ${table.timestampSeconds} IS NOT NULL AND ${table.timestampSeconds} >= 0)`),
+]);
 
 // One reusable window per meeting and Stream sender, including after a restart.
 export const askAiRateLimits = pgTable(

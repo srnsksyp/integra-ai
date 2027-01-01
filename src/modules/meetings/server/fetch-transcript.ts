@@ -35,6 +35,7 @@ interface FetchTranscriptOptions {
   /** Covers the whole download, not only the response headers. */
   timeoutMs: number;
   maxBytes?: number;
+  rejectRedirects?: boolean;
 }
 
 /**
@@ -44,11 +45,12 @@ interface FetchTranscriptOptions {
  */
 export async function fetchTranscriptText(
   url: string,
-  { timeoutMs, maxBytes = MAX_TRANSCRIPT_BYTES }: FetchTranscriptOptions
+  { timeoutMs, maxBytes = MAX_TRANSCRIPT_BYTES, rejectRedirects = false }: FetchTranscriptOptions
 ): Promise<string> {
   try {
     const response = await fetch(url, {
       signal: AbortSignal.timeout(timeoutMs),
+      redirect: rejectRedirects ? "error" : "follow",
     });
 
     if (!response.ok) {

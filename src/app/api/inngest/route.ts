@@ -5,6 +5,8 @@ import {
   failStuckProcessingMeetings,
   meetingsDeletionProcessor,
   meetingsProcessing,
+  meetingSemanticIndex,
+  meetingSemanticSweep,
   meetingsRetentionSweep,
   meetingsRetentionUserSweep,
   recoverStaleWebhooks,
@@ -16,6 +18,8 @@ export const { GET, POST, PUT } = serve({
   client: inngest,
   functions: [
     meetingsProcessing,
+    meetingSemanticIndex,
+    meetingSemanticSweep,
     meetingsDeletionProcessor,
     meetingsRetentionSweep,
     meetingsRetentionUserSweep,

@@ -4,6 +4,7 @@ import { db } from "@/db";
 import {
   meetingDeletionAudit,
   meetingDeletionRequests,
+  meetingSearchIndexes,
   meetings,
 } from "@/db/schema";
 
@@ -247,22 +248,22 @@ export function createDrizzleDeletionStore(): RetentionDeletionStore {
       userId: string,
       patch: MeetingAssetRedactionPatch
     ) {
-      const updated = await db
-        .update(meetings)
-        .set({
-          ...patch,
-          updatedAt: new Date(),
-        })
-        .where(
-          and(
+      return db.transaction(async tx => {
+        const updated = await tx
+          .update(meetings)
+          .set({ ...patch, updatedAt: new Date() })
+          .where(and(
             eq(meetings.id, meetingId),
             eq(meetings.userId, userId),
             eq(meetings.legalHold, false)
-          )
-        )
-        .returning({ id: meetings.id });
-
-      return updated.length > 0;
+          ))
+          .returning({ id: meetings.id });
+        if (updated.length && (patch.transcriptUrl === null || patch.summary === null ||
+            patch.transcriptPurgedAt || patch.redactedAt)) {
+          await tx.delete(meetingSearchIndexes).where(eq(meetingSearchIndexes.meetingId, meetingId));
+        }
+        return updated.length > 0;
+      });
     },
 
     async deleteMeetingRow(meetingId: string, userId: string) {

@@ -139,10 +139,15 @@ export const CompletedState = ({ data }: Props) => {
   const [recordingError, setRecordingError] = useState<string | null>(null);
 
   useEffect(() => {
-    const requestedTab = new URLSearchParams(window.location.search).get("tab");
+    const params = new URLSearchParams(window.location.search);
+    const requestedTab = params.get("tab");
     if (requestedTab && VALID_TABS.has(requestedTab)) {
       if (requestedTab === "chat" && !data.agent) return;
       setActiveTab(requestedTab);
+      const seconds = Number(params.get("t"));
+      if (requestedTab === "transcript" && params.has("t") && Number.isFinite(seconds) && seconds >= 0 && Number.isFinite(seconds * 1000)) {
+        setCurrentTimeMs(seconds * 1000);
+      }
     }
   }, [data.agent]);
 

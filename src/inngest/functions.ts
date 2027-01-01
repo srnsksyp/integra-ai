@@ -1,4 +1,7 @@
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { OpenAIEmbeddingProvider } from "@/modules/meetings/server/embedding-provider";
+import { indexMeeting } from "@/modules/meetings/server/search-index";
+import { searchIndexStore, cleanAndFindMissing } from "@/modules/meetings/server/search-store";
 import { NonRetriableError, RetryAfterError } from "inngest";
 import { createAgent, openai, TextMessage } from "@inngest/agent-kit";
 
@@ -239,6 +242,10 @@ export const meetingsProcessing = inngest.createFunction(
     });
 
     if (completedMeeting) {
+      await step.sendEvent("schedule-semantic-index", {
+        name: "meetings/search.index",
+        data: { meetingId: completedMeeting.id },
+      });
       await step.run("emit-meeting-completed-webhook", async () => {
         await emitMeetingWebhookEvent({
           eventType: "meeting.completed",
@@ -1083,5 +1090,23 @@ export const upcomingMeetingReminders = inngest.createFunction(
     }
 
     return { checked: dueMeetings.length, sentCount };
+  }
+);
+
+export const meetingSemanticIndex = inngest.createFunction(
+  { id: "meetings/semantic-index", retries: 3, concurrency: { limit: 1, key: "event.data.meetingId" } },
+  { event: "meetings/search.index" },
+  async ({ event, step }) => step.run("index-current-source", () =>
+    indexMeeting(event.data.meetingId, new OpenAIEmbeddingProvider(), searchIndexStore))
+);
+
+export const meetingSemanticSweep = inngest.createFunction(
+  { id: "meetings/semantic-sweep", retries: 2, concurrency: { limit: 1 } },
+  { cron: "*/30 * * * *" },
+  async ({ step }) => {
+    const ids = await step.run("clean-and-find-missing", () => cleanAndFindMissing(new OpenAIEmbeddingProvider().model));
+    if (ids.length) await step.sendEvent("index-missing-meetings", ids.map(meetingId => ({
+      name: "meetings/search.index", data: { meetingId },
+    })));
   }
 );

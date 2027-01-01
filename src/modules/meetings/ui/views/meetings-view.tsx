@@ -26,6 +26,7 @@ import { EmptyState } from "@/components/empty-state";
 import { LoadingState } from "@/components/loading-state";
 import { DataPagination } from "@/components/data-pagination";
 
+import { SemanticSearchPanel } from "../components/semantic-search-panel";
 import { columns } from "../components/column";
 import { useMeetingsFilters } from "../../hooks/use-meetings-filter";
 import { MAX_BULK_MEETING_IDS } from "../../schemas";
@@ -206,6 +207,7 @@ const MeetingsList = () => {
   return (
     <div className="flex-1 pb-20 px-4 md:px-8 flex flex-col gap-y-4">
       <ConfirmDeleteDialog />
+      <SemanticSearchPanel />
 
       {lastBatchReport && (
         <Alert

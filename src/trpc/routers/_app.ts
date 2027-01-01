@@ -1,3 +1,4 @@
+import { semanticSearchRouter } from "@/modules/meetings/server/search-procedures";
 import { agentsRouter } from "@/modules/agents/server/procedures";
 import { dashboardRouter } from "@/modules/dashboard/server/procedures";
 import { meetingsRouter } from "@/modules/meetings/server/procedures";
@@ -12,6 +13,7 @@ export const appRouter = createTRPCRouter({
   agents: agentsRouter,
   dashboard: dashboardRouter,
   meetings: meetingsRouter,
+  semanticSearch: semanticSearchRouter,
   tasks: meetingTasksRouter,
   notifications: notificationsRouter,
   retention: retentionRouter,

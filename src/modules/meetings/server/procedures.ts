@@ -27,6 +27,7 @@ import {
   meetingMediaAccessLogs,
   meetingRiskAlerts,
   meetingRisks,
+  meetingSearchIndexes,
   meetings,
   meetingSeries,
   riskAlertPreferences,
@@ -1816,6 +1817,9 @@ export const meetingsRouter = createTRPCRouter({
 
       const now = new Date();
       const saved = await db.transaction(async (tx) => {
+        // Serialize with semantic indexing and invalidate derived passages.
+        await tx.select({ id: meetings.id }).from(meetings)
+          .where(and(eq(meetings.id, row.id), eq(meetings.userId, ctx.auth.user.id))).for("update");
         const [existingPolicy] = await tx
           .select()
           .from(meetingAccessPolicies)
@@ -1878,6 +1882,7 @@ export const meetingsRouter = createTRPCRouter({
           })
           .returning();
 
+        await tx.delete(meetingSearchIndexes).where(eq(meetingSearchIndexes.meetingId, row.id));
         return upserted;
       });
 

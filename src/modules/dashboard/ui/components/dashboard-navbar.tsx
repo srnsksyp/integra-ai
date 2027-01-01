@@ -7,6 +7,7 @@ import { useSidebar } from "@/components/ui/sidebar";
 import { Button } from "@/components/ui/button";
 
 import { DashboardCommand } from "./dashboard-command";
+import { WorkspaceSwitcher } from "@/modules/workspaces/ui/workspace-controls";
 import { RiskAlertsBell } from "@/modules/meetings/ui/components/risk-alerts-bell";
 
 export const DashboardNavbar = () => {
@@ -47,6 +48,7 @@ export const DashboardNavbar = () => {
           </kbd>
         </Button>
         <div className="ml-auto flex items-center gap-x-2">
+          <WorkspaceSwitcher />
           <RiskAlertsBell />
         </div>
       </nav>

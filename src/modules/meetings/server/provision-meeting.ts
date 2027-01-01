@@ -12,6 +12,7 @@ import {
 export interface ProvisionMeetingInput {
   id: string;
   userId: string;
+  workspaceId: string;
   agentId: string;
   name: string;
   agenda?: string | null;
@@ -31,7 +32,7 @@ export async function provisionMeeting(input: ProvisionMeetingInput) {
     const [existingAgent] = await tx
       .select({ id: agents.id, name: agents.name })
       .from(agents)
-      .where(and(eq(agents.id, input.agentId), eq(agents.userId, input.userId)));
+      .where(and(eq(agents.id, input.agentId), eq(agents.userId, input.userId), eq(agents.workspaceId, input.workspaceId)));
     if (!existingAgent) {
       throw new TRPCError({ code: "NOT_FOUND", message: "Agent not found" });
     }
@@ -43,6 +44,7 @@ export async function provisionMeeting(input: ProvisionMeetingInput) {
         name: input.name,
         agenda: input.agenda ?? null,
         userId: input.userId,
+        workspaceId: input.workspaceId,
         agentId: input.agentId,
         scheduledAt: input.scheduledAt ?? null,
         seriesId: input.seriesId ?? null,
@@ -55,7 +57,7 @@ export async function provisionMeeting(input: ProvisionMeetingInput) {
       .returning();
     const row =
       inserted ??
-      (await tx.select().from(meetings).where(eq(meetings.id, input.id)))[0];
+      (await tx.select().from(meetings).where(and(eq(meetings.id, input.id), eq(meetings.workspaceId, input.workspaceId))))[0];
     if (!row) {
       throw new Error("Meeting provisioning did not persist");
     }

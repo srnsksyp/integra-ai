@@ -359,12 +359,11 @@ export const RetentionSettingsSection = () => {
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-lg">
             <ArchiveIcon className="size-4" />
-            Meeting Retention &amp; Deletion Policy
+            Your account’s retention &amp; deletion policy
           </CardTitle>
           <CardDescription>
-            Configure automatic retention periods for transcripts and recordings,
-            export safeguards, and cleanup behavior across Stream and the
-            database.
+            These settings apply to meetings you own, including workspaces you own.
+            They do not change another workspace owner’s retention policy.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -551,12 +550,19 @@ export const RetentionSettingsSection = () => {
             {previewQuery.data && (
               <Alert>
                 <ShieldAlertIcon className="size-4" />
-                <AlertTitle>Retention sweep preview</AlertTitle>
+                <AlertTitle>Selected workspace owner’s retention policy (read-only)</AlertTitle>
                 <AlertDescription>
                   {previewQuery.data.eligibleCount} meeting(s) currently meet
-                  your saved retention cutoff and{" "}
+                  the workspace owner’s saved retention cutoff and{" "}
                   {previewQuery.data.legalHoldCount} meeting(s) are protected
                   by legal hold.
+                  {previewQuery.data.policy && <dl className="mt-2 grid gap-1 text-xs">
+                    <div><dt className="inline font-medium">Transcript retention: </dt><dd className="inline">{previewQuery.data.policy.transcriptRetentionDays ?? "Keep indefinitely"}{previewQuery.data.policy.transcriptRetentionDays !== null ? " days" : ""}</dd></div>
+                    <div><dt className="inline font-medium">Recording retention: </dt><dd className="inline">{previewQuery.data.policy.recordingRetentionDays ?? "Keep indefinitely"}{previewQuery.data.policy.recordingRetentionDays !== null ? " days" : ""}</dd></div>
+                    <div><dt className="inline font-medium">Automatic sweep: </dt><dd className="inline">{previewQuery.data.policy.autoDeleteEnabled ? "Enabled" : "Disabled"}</dd></div>
+                    <div><dt className="inline font-medium">Deletion mode: </dt><dd className="inline">{previewQuery.data.policy.deletionMode === "delete_meeting" ? "Delete meetings" : "Redact assets"}</dd></div>
+                    <div><dt className="inline font-medium">Export before deletion: </dt><dd className="inline">{previewQuery.data.policy.requireExportBeforeDelete ? "Required" : "Not required"}</dd></div>
+                  </dl>}
                 </AlertDescription>
               </Alert>
             )}
@@ -573,15 +579,16 @@ export const RetentionSettingsSection = () => {
                 {upsertPolicy.isPending && (
                   <Loader2Icon className="size-4 animate-spin" />
                 )}
-                Save Retention Policy
+                Save My Account Policy
               </Button>
               <Button
                 type="button"
                 variant="outline"
                 disabled={
                   runSweep.isPending ||
-                  policyQuery.isPending ||
-                  policyQuery.isError
+                  previewQuery.isPending ||
+                  previewQuery.isError ||
+                  !previewQuery.data?.canRunSweep
                 }
                 onClick={() => runSweep.mutate()}
               >
@@ -590,7 +597,7 @@ export const RetentionSettingsSection = () => {
                 ) : (
                   <PlayIcon className="size-4" />
                 )}
-                Run Sweep Now
+                Run Workspace Sweep Now
               </Button>
             </div>
           </form>

@@ -11,6 +11,7 @@ import {
 } from "@tanstack/react-query";
 import { AlertTriangleIcon, RefreshCwIcon, ShieldAlertIcon } from "lucide-react";
 
+import { hasWorkspacePermission } from "@/modules/workspaces/server/permissions";
 import { useTRPC } from "@/trpc/client";
 import { useConfirm } from "@/hooks/use-confirm";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -55,8 +56,9 @@ export const MeetingIdView = ({ meetingId }: Props) => {
     trpc.meetings.getOne.queryOptions({ id: meetingId })
   );
 
+  const can = (permission: Parameters<typeof hasWorkspacePermission>[1]) => hasWorkspacePermission(data.workspaceRole, permission);
   const deletionRequestsQuery = useQuery(
-    trpc.retention.listDeletionRequests.queryOptions({ meetingId })
+    trpc.retention.listDeletionRequests.queryOptions({ meetingId }, { enabled: can("manage") })
   );
 
   const exportMeeting = useMutation(
@@ -224,10 +226,10 @@ export const MeetingIdView = ({ meetingId }: Props) => {
           agenda={data.agenda}
           scheduledAt={scheduledAt}
           legalHold={data.legalHold}
-          onEdit={() => setUpdateMeetingDialogOpen(true)}
-          onRemove={() => setDeletionDialogOpen(true)}
-          onToggleLegalHold={() => setLegalHoldDialogOpen(true)}
-          onExport={(format) => exportMeeting.mutate({ meetingId, format })}
+          onEdit={can("manage") ? () => setUpdateMeetingDialogOpen(true) : undefined}
+          onRemove={can("delete") ? () => setDeletionDialogOpen(true) : undefined}
+          onToggleLegalHold={can("manage") ? () => setLegalHoldDialogOpen(true) : undefined}
+          onExport={can("export") ? (format) => exportMeeting.mutate({ meetingId, format }) : undefined}
         />
         {data.legalHold && (
           <Alert>
@@ -238,14 +240,16 @@ export const MeetingIdView = ({ meetingId }: Props) => {
                 Deletion and retention sweeps are blocked for this meeting
                 {data.legalHoldReason ? `: ${data.legalHoldReason}` : "."}
               </span>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setLegalHoldDialogOpen(true)}
-              >
-                Release Hold
-              </Button>
+              {can("manage") && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setLegalHoldDialogOpen(true)}
+                >
+                  Release Hold
+                </Button>
+              )}
             </AlertDescription>
           </Alert>
         )}
@@ -300,7 +304,7 @@ export const MeetingIdView = ({ meetingId }: Props) => {
         ))}
         {!data.agent && !isCompleted && <p>Agent deleted</p>}
         <MeetingAgenda agenda={data.agenda} />
-        <MeetingTasksBoard meetingId={meetingId} />
+        <MeetingTasksBoard meetingId={meetingId} workspaceRole={data.workspaceRole} />
         {isCancelled && <CancelledState />}
         {(isProcessing || isFailedProcessing) && (
           <ProcessingState
@@ -311,10 +315,12 @@ export const MeetingIdView = ({ meetingId }: Props) => {
           />
         )}
         {isCompleted && <CompletedState data={data} />}
-        {isActive && <ActiveState meetingId={meetingId}/>}
+        {isActive && <ActiveState meetingId={meetingId} canJoin={can("join")} />}
         {isUpcoming && (
           <UpcomingState
             hasAgent={!!data.agent}
+            canJoin={can("join")}
+            canManage={can("manage")}
             meetingId={meetingId}
             meetingName={data.name}
             agenda={data.agenda}

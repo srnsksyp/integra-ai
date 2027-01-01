@@ -37,6 +37,7 @@ test("agent and meeting mutations write normalized text", async (t) => {
     "@/trpc/init": {
       createTRPCRouter: rpc.router,
       protectedProcedure: rpc.procedure,
+      workspaceProcedure: () => rpc.procedure,
     },
     "@/lib/stream-video": { streamVideo },
     "@/lib/avatar": { generateAvatarUri: () => "" },
@@ -54,7 +55,7 @@ test("agent and meeting mutations write normalized text", async (t) => {
     });
   }
 
-  const ctx = { auth: { user: { id: "owner" } } };
+  const ctx = { auth: { user: { id: "owner" } }, workspace: { id: "personal:owner", ownerUserId: "owner", personalUserId: "owner", role: "owner" } };
   const meetings = load(
     "@/modules/meetings/server/procedures",
   ).meetingsRouter.createCaller(ctx);

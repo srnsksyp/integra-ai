@@ -1,5 +1,7 @@
 "use client";
 
+import { WorkspaceSettings } from "@/modules/workspaces/ui/workspace-controls";
+
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -47,6 +49,7 @@ interface SettingsViewProps {
     id: string;
     name: string;
     email: string;
+    emailVerified: boolean;
     image?: string | null;
   };
   currentSessionToken: string;
@@ -64,6 +67,22 @@ export const SettingsView = ({
   const [name, setName] = useState(user.name);
   const [image, setImage] = useState(user.image ?? "");
   const [savingProfile, setSavingProfile] = useState(false);
+  const [sendingVerification, setSendingVerification] = useState(false);
+  const sendVerification = async () => {
+    setSendingVerification(true);
+    try {
+      const { error } = await authClient.sendVerificationEmail({
+        email: user.email,
+        callbackURL: "/settings",
+      });
+      if (error) throw new Error("Verification email was not sent");
+      toast.success("Check your inbox for the verification link.");
+    } catch {
+      toast.error("Unable to send verification email. Please try again later.");
+    } finally {
+      setSendingVerification(false);
+    }
+  };
 
   // Password state
   const [currentPassword, setCurrentPassword] = useState("");
@@ -203,6 +222,8 @@ export const SettingsView = ({
         </p>
       </div>
 
+      <WorkspaceSettings />
+
       {/* Profile Settings */}
       <Card>
         <CardHeader>
@@ -231,6 +252,12 @@ export const SettingsView = ({
               <div className="text-sm">
                 <p className="font-medium">{user.name}</p>
                 <p className="text-muted-foreground">{user.email}</p>
+                {!user.emailVerified && (
+                  <Button type="button" size="sm" variant="outline" disabled={sendingVerification}
+                    onClick={sendVerification}>
+                    {sendingVerification ? "Sending…" : "Verify email"}
+                  </Button>
+                )}
               </div>
             </div>
 

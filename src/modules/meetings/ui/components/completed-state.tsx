@@ -141,10 +141,10 @@ export const CompletedState = ({ data }: Props) => {
   useEffect(() => {
     const requestedTab = new URLSearchParams(window.location.search).get("tab");
     if (requestedTab && VALID_TABS.has(requestedTab)) {
-      if (requestedTab === "chat" && !data.agent) return;
+      if (requestedTab === "chat" && (!data.agent || !data.personalWorkspace)) return;
       setActiveTab(requestedTab);
     }
-  }, [data.agent]);
+  }, [data.agent, data.personalWorkspace]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -183,7 +183,7 @@ export const CompletedState = ({ data }: Props) => {
       };
       const targetTab = tabByKey[event.key];
       if (targetTab) {
-        if (targetTab === "chat" && !data.agent) return;
+        if (targetTab === "chat" && (!data.agent || !data.personalWorkspace)) return;
         event.preventDefault();
         setActiveTab(targetTab);
       }
@@ -191,7 +191,7 @@ export const CompletedState = ({ data }: Props) => {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [data.agent, data.transcriptPurgedAt, shortcutsOpen]);
+  }, [data.agent, data.personalWorkspace, data.transcriptPurgedAt, shortcutsOpen]);
 
   const handleSearchFocused = useCallback(() => {
     setPendingSearchFocus(false);
@@ -517,7 +517,7 @@ export const CompletedState = ({ data }: Props) => {
 
               <TabsTrigger
                 value="chat"
-                disabled={!data.agent}
+                disabled={!data.agent || !data.personalWorkspace}
                 className={TAB_TRIGGER_CLASS}
               >
                 <SparklesIcon aria-hidden="true" />
@@ -571,7 +571,7 @@ export const CompletedState = ({ data }: Props) => {
         </div>
 
         <TabsContent value="chat">
-          {data.agent && <ChatProvider meetingId={data.id} meetingName={data.name} />}
+          {data.agent && data.personalWorkspace && <ChatProvider meetingId={data.id} meetingName={data.name} />}
         </TabsContent>
 
         <TabsContent value="decisions">

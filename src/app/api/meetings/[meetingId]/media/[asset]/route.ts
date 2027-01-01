@@ -1,3 +1,4 @@
+import { personalWorkspaceId, requireMeetingPermission, WORKSPACE_COOKIE } from "@/modules/workspaces/server/access";
 import { NextRequest, NextResponse } from "next/server";
 
 import { auth } from "@/lib/auth";
@@ -103,6 +104,14 @@ export async function GET(
   const token = req.nextUrl.searchParams.get("token");
   const downloadParam = req.nextUrl.searchParams.get("download");
   const isDownload = downloadParam === "1" || downloadParam === "true";
+
+  if (session?.user) {
+    try {
+      await requireMeetingPermission(session.user.id, req.cookies.get(WORKSPACE_COOKIE)?.value ?? personalWorkspaceId(session.user.id), meetingId, isDownload ? "export" : "view");
+    } catch {
+      return NextResponse.json({ error: "Meeting access denied" }, { status: 403, headers: NO_STORE_HEADERS });
+    }
+  }
 
   let authResult: Awaited<ReturnType<typeof authorizeMediaDownload>>;
   try {

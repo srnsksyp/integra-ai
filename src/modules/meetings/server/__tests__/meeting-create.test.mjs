@@ -58,9 +58,16 @@ stub("@/lib/avatar", { generateAvatarUri: ({ seed }) => seed });
 stub("@/lib/stream-chat", {});
 stub("@/inngest/client", {});
 stub("@/inngest/functions", {});
-stub("@/trpc/init", { createTRPCRouter: trpc.router, protectedProcedure: trpc.procedure });
+stub("@/trpc/init", {
+  createTRPCRouter: trpc.router,
+  protectedProcedure: trpc.procedure,
+  workspaceProcedure: () => trpc.procedure,
+});
 const { meetingsRouter } = load("../procedures.ts");
-const caller = meetingsRouter.createCaller({ auth: { user: { id: "owner" } } });
+const caller = meetingsRouter.createCaller({
+  auth: { user: { id: "owner" } },
+  workspace: { id: "personal:owner", ownerUserId: "owner", personalUserId: "owner", role: "owner" },
+});
 
 function create(fail, cleanupFails = false) {
   state = { fail, cleanupFails, steps: [], rows: [] };

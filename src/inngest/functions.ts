@@ -970,6 +970,7 @@ export const recurringMeetingInstanceGenerator = inngest.createFunction(
             await provisionMeeting({
               id: `${item.id}:${occurrence.occurrenceKey}`,
               userId: item.userId,
+              workspaceId: item.workspaceId,
               agentId,
               name: item.name,
               agenda: item.agenda,

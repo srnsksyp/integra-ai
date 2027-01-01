@@ -8,6 +8,8 @@ import { MeetingScheduleDisplay } from "./meeting-schedule-display";
 
 interface Props {
   hasAgent: boolean;
+  canJoin?: boolean;
+  canManage?: boolean;
   meetingId: string;
   meetingName: string;
   agenda: string | null;
@@ -18,6 +20,8 @@ interface Props {
 
 export const UpcomingState = ({
   hasAgent,
+  canJoin = true,
+  canManage = true,
   meetingId,
   meetingName,
   agenda,
@@ -43,7 +47,7 @@ export const UpcomingState = ({
           variant="secondary"
           className="w-full lg:w-auto"
           onClick={onCancelMeeting}
-          disabled={isCancelling}
+          disabled={isCancelling || !canManage}
         >
           <BanIcon /> {isCancelling ? "Cancelling..." : "Cancel meeting"}
         </Button>
@@ -54,7 +58,7 @@ export const UpcomingState = ({
           scheduledAt={scheduledAt}
           className="w-full lg:w-auto"
         />
-        {hasAgent && (
+        {hasAgent && canJoin && (
           <Button disabled={isCancelling} asChild className="w-full lg:w-auto">
             <Link href={`/call/${meetingId}`}>
               <VideoIcon /> Start meeting

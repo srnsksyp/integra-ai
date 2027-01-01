@@ -7,6 +7,8 @@ import { toast } from "sonner";
 import { useTRPC } from "@/trpc/client";
 import { authClient } from "@/lib/auth-client";
 import { Button } from "@/components/ui/button";
+import { assignmentEditState, type AssignmentIntent } from "./task-assignment-edit";
+import { hasWorkspacePermission, type WorkspaceRole } from "@/modules/workspaces/server/permissions";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@/trpc/routers/_app";
 
@@ -24,14 +26,16 @@ const dueInput = (value: Date | string | null) => {
 };
 const dateIso = (date: string) => date ? new Date(date + "T00:00:00").toISOString() : null;
 
-function TaskCard({ item, refresh, userId }: { item: Task; refresh: () => void; userId?: string }) {
+function TaskCard({ item, refresh, userId, canManage }: { item: Task; refresh: () => void; userId?: string; canManage: boolean }) {
   const trpc = useTRPC();
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(item.title);
   const [description, setDescription] = useState(item.description ?? "");
   const [priority, setPriority] = useState<Priority>(item.priority);
   const [due, setDue] = useState(dueInput(item.dueAt));
-  const [assignee, setAssignee] = useState(Boolean(item.assigneeId));
+  const initialAssignee = Boolean(userId) && item.assigneeId === userId;
+  const [assignmentIntent, setAssignmentIntent] = useState<AssignmentIntent | null>(null);
+  const assignment = assignmentEditState(item.assigneeId, userId, assignmentIntent);
   const [history, setHistory] = useState(false);
   const audit = useQuery({ ...trpc.tasks.history.queryOptions({ id: item.id }), enabled: history });
   const mutation = useMutation(trpc.tasks.edit.mutationOptions({
@@ -43,7 +47,8 @@ function TaskCard({ item, refresh, userId }: { item: Task; refresh: () => void; 
   }));
   const save = () => mutation.mutate({
     id: item.id, title, description: description || null, priority,
-    dueAt: dateIso(due), assigneeId: assignee && userId ? userId : null,
+    dueAt: dateIso(due),
+    ...assignment.patch,
   });
   return <article className="rounded-lg border p-3 space-y-2 bg-white">
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -51,27 +56,27 @@ function TaskCard({ item, refresh, userId }: { item: Task; refresh: () => void; 
         <p className="font-medium break-words">{item.title}</p>
         <Link href={"/meetings/" + item.meetingId} className="text-xs underline text-muted-foreground">{item.meetingName}</Link>
       </div>
-      <select aria-label={"Status for " + item.title} className={inputClass} value={item.status}
+      {canManage ? <select aria-label={"Status for " + item.title} className={inputClass} value={item.status}
         disabled={mutation.isPending} onChange={e => mutation.mutate({ id: item.id, status: e.target.value as State })}>
         {states.map(s => <option key={s} value={s}>{s.replace("_", " ")}</option>)}
-      </select>
+      </select> : <span className="text-sm">{item.status.replace("_", " ")}</span>}
     </div>
-    {!editing ? <>
+    {!editing || !canManage ? <>
       {item.description && <p className="text-sm whitespace-pre-wrap break-words">{item.description}</p>}
-      <p className="text-xs text-muted-foreground">Priority: {item.priority} · Assignee: {item.assigneeId ? "You" : "Unassigned"} · Due: {item.dueAt ? new Date(item.dueAt).toLocaleDateString() : "Not set"}</p>
+      <p className="text-xs text-muted-foreground">Priority: {item.priority} · Assignee: {initialAssignee ? "You" : item.assigneeId ? userId ? "Assigned to another member" : "Assigned" : "Unassigned"} · Due: {item.dueAt ? new Date(item.dueAt).toLocaleDateString() : "Not set"}</p>
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" onClick={() => {
+        {canManage && <Button size="sm" variant="outline" onClick={() => {
           setTitle(item.title); setDescription(item.description ?? ""); setPriority(item.priority);
-          setDue(dueInput(item.dueAt)); setAssignee(Boolean(item.assigneeId)); setEditing(true);
-        }}>Edit</Button>
+          setDue(dueInput(item.dueAt)); setAssignmentIntent(null); setEditing(true);
+        }}>Edit</Button>}
         <Button size="sm" variant="outline" onClick={() => setHistory(!history)}>{history ? "Hide history" : "History"}</Button>
-        <Button size="sm" variant="outline" disabled={mutation.isPending}
+        {canManage && <><Button size="sm" variant="outline" disabled={mutation.isPending}
           onClick={() => mutation.mutate({ id: item.id, status: item.status === "completed" ? "open" : "completed" })}>
           {item.status === "completed" ? "Reopen" : "Complete"}
         </Button>
         <Button size="sm" variant="destructive" disabled={remove.isPending} onClick={() => {
           if (window.confirm("Delete this task?")) remove.mutate({ id: item.id });
-        }}>Delete</Button>
+        }}>Delete</Button></>}
       </div>
     </> : <div className="grid gap-2">
       <input aria-label="Task title" className={inputClass} maxLength={240} value={title} onChange={e => setTitle(e.target.value)} />
@@ -80,7 +85,7 @@ function TaskCard({ item, refresh, userId }: { item: Task; refresh: () => void; 
         {priorities.map(p => <option key={p} value={p}>{p}</option>)}
       </select></label>
       <label className="text-sm">Due date <input type="date" className={inputClass} value={due} onChange={e => setDue(e.target.value)} /></label>
-      <label className="text-sm"><input type="checkbox" checked={assignee} onChange={e => setAssignee(e.target.checked)} /> Assign to me</label>
+      <label className="text-sm"><input type="checkbox" checked={assignment.checked} disabled={!userId} onChange={e => { if (userId) setAssignmentIntent({ actorId: userId, checked: e.target.checked }); }} /> Assign to me</label>
       <div className="flex gap-2"><Button size="sm" disabled={!title.trim() || mutation.isPending} onClick={save}>Save</Button><Button size="sm" variant="outline" onClick={() => setEditing(false)}>Cancel</Button></div>
     </div>}
     {history && <div className="border-t pt-2 text-xs space-y-1">
@@ -118,10 +123,14 @@ function SuggestionCard({ suggestion, refresh, userId }: { suggestion: Suggestio
   </article>;
 }
 
-export function MeetingTasksBoard({ meetingId }: { meetingId?: string }) {
+export function MeetingTasksBoard({ meetingId, workspaceRole }: { meetingId?: string; workspaceRole?: WorkspaceRole }) {
   const trpc = useTRPC();
   const client = useQueryClient();
   const { data: session } = authClient.useSession();
+  const workspaces = useQuery({ ...trpc.workspaces.list.queryOptions(), enabled: workspaceRole === undefined });
+  const role = workspaceRole ?? workspaces.data?.items.find(item => item.id === workspaces.data?.selected)?.role;
+  const canCreate = hasWorkspacePermission(role, "create");
+  const canManage = hasWorkspacePermission(role, "manage");
   const [status, setStatus] = useState<State | "all">("all");
   const [showCompleted, setShowCompleted] = useState(false);
   const [priorityFilter, setPriorityFilter] = useState<Priority | "all">("all");
@@ -146,11 +155,11 @@ export function MeetingTasksBoard({ meetingId }: { meetingId?: string }) {
   return <section aria-label="Meeting tasks" className="rounded-lg border bg-white px-4 py-5 space-y-4">
     <div className="flex flex-wrap justify-between gap-2">
       <h2 className="text-lg font-semibold">{meetingId ? "Meeting action items" : "My action items"}</h2>
-      {meetingId && <Button size="sm" variant="outline" disabled={extract.isPending} onClick={() => extract.mutate({ meetingId })}>
+      {meetingId && canManage && <Button size="sm" variant="outline" disabled={extract.isPending} onClick={() => extract.mutate({ meetingId })}>
         {extract.isPending ? "Finding follow-ups…" : "Suggest from summary"}
       </Button>}
     </div>
-    {meetingId && <div className="space-y-2">
+    {meetingId && canCreate && <div className="space-y-2">
       <h3 className="font-medium">Add task</h3>
       <div className="flex flex-wrap gap-2">
         <input aria-label="New task title" className={inputClass + " flex-1"} maxLength={240} placeholder="Follow up on…" value={newTitle} onChange={e => setNewTitle(e.target.value)} />
@@ -164,7 +173,11 @@ export function MeetingTasksBoard({ meetingId }: { meetingId?: string }) {
     {meetingId && suggestions.data && suggestions.data.length > 0 && <div className="space-y-2">
       <h3 className="font-medium">Uncommitted AI suggestions</h3>
       <p className="text-xs text-muted-foreground">Suggestions do not become tasks until accepted.</p>
-      {suggestions.data.map(item => <SuggestionCard key={item.id} suggestion={item} refresh={refresh} userId={session?.user.id} />)}
+      {suggestions.data.map(item => canManage
+        ? <SuggestionCard key={item.id} suggestion={item} refresh={refresh} userId={session?.user.id} />
+        : <article key={item.id} className="rounded-lg border p-3"><p className="font-medium">{item.title}</p>
+            {item.description && <p className="text-sm whitespace-pre-wrap">{item.description}</p>}
+            <p className="text-xs text-muted-foreground">Priority: {item.priority}</p></article>)}
     </div>}
     <div className="flex flex-wrap items-center gap-3">
       <label className="text-sm">Status <select className={inputClass} value={status} onChange={e => setStatus(e.target.value as State | "all")}>
@@ -178,6 +191,6 @@ export function MeetingTasksBoard({ meetingId }: { meetingId?: string }) {
     {taskQuery.isPending && <p role="status">Loading tasks…</p>}
     {taskQuery.isError && <p role="alert">Unable to load tasks. <Button onClick={() => taskQuery.refetch()}>Retry</Button></p>}
     {taskQuery.data?.length === 0 && <p className="text-sm text-muted-foreground">No tasks match these filters.</p>}
-    <div className="grid gap-3">{taskQuery.data?.map(item => <TaskCard key={item.id} item={item} refresh={refresh} userId={session?.user.id} />)}</div>
+    <div className="grid gap-3">{taskQuery.data?.map(item => <TaskCard key={item.id} item={item} refresh={refresh} userId={session?.user.id} canManage={canManage} />)}</div>
   </section>;
 }

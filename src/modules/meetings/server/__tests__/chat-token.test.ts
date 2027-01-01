@@ -12,10 +12,17 @@ test("chat tokens carry an issued-at time and expire after one hour", async (t) 
   const rpc = initTRPC.create();
   const load = createRequire(__filename);
   const services = {
-    "@/db": { db: {} },
+    "@/db": { db: { select: (fields: Record<string, unknown>) => ({
+      from: () => {
+        const rows = fields.role ? [{ id: "personal:user-1", name: "Personal", ownerUserId: "user-1", personalUserId: "user-1", role: "owner" }] :
+          [{ id: "meeting-1", userId: "user-1", status: "upcoming" }];
+        return { where: async () => rows, innerJoin: () => ({ where: async () => rows }) };
+      },
+    }) } },
     "@/trpc/init": {
       createTRPCRouter: rpc.router,
       protectedProcedure: rpc.procedure,
+      workspaceProcedure: () => rpc.procedure,
     },
     "@/lib/stream-video": {},
     "@/lib/stream-chat": { streamChat },
@@ -39,8 +46,9 @@ test("chat tokens carry an issued-at time and expire after one hour", async (t) 
     "@/modules/meetings/server/procedures"
   ).meetingsRouter.createCaller({
     auth: { user: { id: "user-1", name: "Test User", image: null } },
+    workspace: { id: "personal:user-1", personalUserId: "user-1", ownerUserId: "user-1", role: "owner" },
   });
-  const token: string = await caller.generateChatToken();
+  const token: string = await caller.generateChatToken({ meetingId: "meeting-1" });
   const payload = JSON.parse(
     Buffer.from(token.split(".")[1], "base64url").toString("utf8")
   );

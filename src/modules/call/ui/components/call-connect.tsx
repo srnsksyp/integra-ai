@@ -61,7 +61,7 @@ export const CallConnect = ({
       });
       setClient(undefined);
     };
-  }, [userId, userName, userImage, generateToken]);
+  }, [userId, userName, userImage, generateToken, meetingId]);
 
   const [call, setCall] = useState<Call>();
   useEffect(() => {

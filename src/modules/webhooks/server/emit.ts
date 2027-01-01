@@ -20,6 +20,7 @@ import {
 export interface MeetingWebhookSubject {
   id: string;
   userId: string;
+  workspaceId?: string;
   name: string;
   status: string;
   agentId: string | null;
@@ -201,6 +202,8 @@ export async function emitMeetingWebhookEvent(params: {
   mediaPolicy?: MeetingMediaPolicy;
 }): Promise<void> {
   const { eventType, meeting } = params;
+  // Existing webhook subscriptions are personal; do not send organization data to them.
+  if (meeting.workspaceId && meeting.workspaceId !== "personal:" + meeting.userId) return;
   const idempotencyKey =
     params.idempotencyKey ??
     buildMeetingWebhookIdempotencyKey({ eventType, meeting });

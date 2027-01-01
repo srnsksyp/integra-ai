@@ -9,6 +9,7 @@ import {
   redactStreamMediaUrls,
   resolveEmailConfig,
   sendEmail,
+  sendAccountVerificationEmail,
   verifyUnsubscribeToken,
 } from "../email";
 
@@ -252,5 +253,30 @@ describe("email transport and templates (#333)", () => {
       provider: "resend",
       messageId: "email_999",
     });
+  });
+});
+
+describe("account verification delivery", () => {
+  it("rejects console fallback without logging the verification credential", async () => {
+    const messages: unknown[] = [];
+    await assert.rejects(sendAccountVerificationEmail("user@example.test", "https://example.test/verify?token=test", {
+      env: {}, logger: { info: (...args) => messages.push(args), error: (...args) => messages.push(args) },
+      fetchImpl: async () => { throw new Error("unexpected request"); },
+    }), /not configured/);
+    assert.deepEqual(messages, []);
+  });
+
+  it("sends a safely escaped verification link with configured transport", async () => {
+    const url = "https://example.test/verify?token=test&callbackURL=%2Fsettings";
+    let body: { html: string; text: string } | undefined;
+    await sendAccountVerificationEmail("user@example.test", url, {
+      env: { RESEND_API_KEY: "test-key", EMAIL_FROM: "sender@example.test" },
+      fetchImpl: async (_url, init) => {
+        body = JSON.parse(String(init?.body));
+        return new Response(JSON.stringify({ id: "test" }), { status: 200 });
+      },
+    });
+    assert.ok(body?.html.includes("&amp;callbackURL"));
+    assert.ok(body?.text.includes(url));
   });
 });

@@ -17,7 +17,7 @@ import { db } from "@/db";
 import { agentPromptVersions, agents, meetings } from "@/db/schema";
 import { containsPattern } from "@/lib/like-pattern";
 import { streamVideo } from "@/lib/stream-video";
-import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
+import { createTRPCRouter, workspaceProcedure } from "@/trpc/init";
 
 import {
   agentGetOneSchema,
@@ -27,6 +27,7 @@ import {
   agentsInsertSchema,
   agentsUpdateSchema,
 } from "../schemas";
+import { redactMeetingMediaFields } from "@/modules/meetings/server/media-access";
 import { MeetingStatus } from "@/modules/meetings/types";
 import {
   getNextAgentVersionNumber,
@@ -35,7 +36,7 @@ import {
 } from "../versioning";
 
 export const agentsRouter = createTRPCRouter({
-  update: protectedProcedure
+  update: workspaceProcedure("manage")
     .input(agentsUpdateSchema)
     .mutation(async ({ ctx, input }) => {
       try {
@@ -49,7 +50,7 @@ export const agentsRouter = createTRPCRouter({
           })
           .from(agents)
           .where(
-            and(eq(agents.id, input.id), eq(agents.userId, ctx.auth.user.id))
+            and(eq(agents.id, input.id), eq(agents.workspaceId, ctx.workspace.id))
           )
           .for("update");
 
@@ -61,7 +62,7 @@ export const agentsRouter = createTRPCRouter({
           .update(agents)
           .set(agentUpdateFields(input))
           .where(
-            and(eq(agents.id, input.id), eq(agents.userId, ctx.auth.user.id))
+            and(eq(agents.id, input.id), eq(agents.workspaceId, ctx.workspace.id))
           )
           .returning();
 
@@ -78,7 +79,7 @@ export const agentsRouter = createTRPCRouter({
             .where(
               and(
                 eq(agentPromptVersions.agentId, input.id),
-                eq(agentPromptVersions.userId, ctx.auth.user.id)
+                eq(agentPromptVersions.userId, ctx.workspace.ownerUserId)
               )
             )
             .orderBy(desc(agentPromptVersions.versionNumber))
@@ -88,7 +89,7 @@ export const agentsRouter = createTRPCRouter({
             await tx.insert(agentPromptVersions).values([
               {
                 agentId: input.id,
-                userId: ctx.auth.user.id,
+                userId: ctx.workspace.ownerUserId,
                 versionNumber: 1,
                 name: existingAgent.name,
                 instructions: existingAgent.instructions,
@@ -96,7 +97,7 @@ export const agentsRouter = createTRPCRouter({
               },
               {
                 agentId: input.id,
-                userId: ctx.auth.user.id,
+                userId: ctx.workspace.ownerUserId,
                 versionNumber: 2,
                 name: updatedAgent.name,
                 instructions: updatedAgent.instructions,
@@ -106,7 +107,7 @@ export const agentsRouter = createTRPCRouter({
           } else {
             await tx.insert(agentPromptVersions).values({
               agentId: input.id,
-              userId: ctx.auth.user.id,
+              userId: ctx.workspace.ownerUserId,
               versionNumber: getNextAgentVersionNumber(
                 latestVersion.versionNumber
               ),
@@ -131,7 +132,7 @@ export const agentsRouter = createTRPCRouter({
           .update(agents)
           .set(agentUpdateFields(input))
           .where(
-            and(eq(agents.id, input.id), eq(agents.userId, ctx.auth.user.id))
+            and(eq(agents.id, input.id), eq(agents.workspaceId, ctx.workspace.id))
           )
           .returning();
 
@@ -142,7 +143,7 @@ export const agentsRouter = createTRPCRouter({
       }
     }),
 
-  remove: protectedProcedure
+  remove: workspaceProcedure("delete")
     .input(z.object({ id: z.string() }))
     .mutation(async ({ ctx, input }) => {
       const [removeAgent] = await db
@@ -150,7 +151,7 @@ export const agentsRouter = createTRPCRouter({
         .where(
           and(
             eq(agents.id, input.id),
-            eq(agents.userId, ctx.auth.user.id),
+            eq(agents.workspaceId, ctx.workspace.id),
             notExists(
               db
                 .select({ id: meetings.id })
@@ -171,7 +172,7 @@ export const agentsRouter = createTRPCRouter({
           .select({ id: agents.id })
           .from(agents)
           .where(
-            and(eq(agents.id, input.id), eq(agents.userId, ctx.auth.user.id))
+            and(eq(agents.id, input.id), eq(agents.workspaceId, ctx.workspace.id))
           );
 
         if (!existingAgent) {
@@ -198,7 +199,7 @@ export const agentsRouter = createTRPCRouter({
 
       return removeAgent;
     }),
-  getOne: protectedProcedure
+  getOne: workspaceProcedure("view")
     .input(agentGetOneSchema)
     .query(async ({ input, ctx }) => {
       const { page, pageSize, search, status } = input;
@@ -209,14 +210,14 @@ export const agentsRouter = createTRPCRouter({
             meetings,
             and(
               eq(agents.id, meetings.agentId),
-              eq(meetings.userId, ctx.auth.user.id)
+              eq(meetings.workspaceId, ctx.workspace.id)
             )
           ),
           completedMeetings: db.$count(
             meetings,
             and(
               eq(agents.id, meetings.agentId),
-              eq(meetings.userId, ctx.auth.user.id),
+              eq(meetings.workspaceId, ctx.workspace.id),
               eq(meetings.status, MeetingStatus.Completed)
             )
           ),
@@ -224,7 +225,7 @@ export const agentsRouter = createTRPCRouter({
             meetings,
             and(
               eq(agents.id, meetings.agentId),
-              eq(meetings.userId, ctx.auth.user.id),
+              eq(meetings.workspaceId, ctx.workspace.id),
               eq(meetings.status, MeetingStatus.Upcoming)
             )
           ),
@@ -232,7 +233,7 @@ export const agentsRouter = createTRPCRouter({
             meetings,
             and(
               eq(agents.id, meetings.agentId),
-              eq(meetings.userId, ctx.auth.user.id),
+              eq(meetings.workspaceId, ctx.workspace.id),
               eq(meetings.status, MeetingStatus.Cancelled)
             )
           ),
@@ -240,7 +241,7 @@ export const agentsRouter = createTRPCRouter({
             select sum(extract(epoch from (m.ended_at - m.started_at)))
             from meetings m
             where m.agent_id = ${agents.id}
-              and m.user_id = ${ctx.auth.user.id}
+              and m.workspace_id = ${ctx.workspace.id}
               and m.status = ${MeetingStatus.Completed}
               and m.started_at is not null
               and m.ended_at is not null
@@ -248,7 +249,7 @@ export const agentsRouter = createTRPCRouter({
         })
         .from(agents)
         .where(
-          and(eq(agents.id, input.id), eq(agents.userId, ctx.auth.user.id))
+          and(eq(agents.id, input.id), eq(agents.workspaceId, ctx.workspace.id))
         );
 
       if (!existingAgent) {
@@ -257,7 +258,7 @@ export const agentsRouter = createTRPCRouter({
 
       const meetingConditions = and(
         eq(meetings.agentId, input.id),
-        eq(meetings.userId, ctx.auth.user.id),
+        eq(meetings.workspaceId, ctx.workspace.id),
         search ? ilike(meetings.name, containsPattern(search)) : undefined,
         status ? eq(meetings.status, status) : undefined
       );
@@ -282,14 +283,14 @@ export const agentsRouter = createTRPCRouter({
         ...existingAgent,
         meetingCount: existingAgent.totalMeetings,
         meetings: {
-          items: meetingItems,
+          items: meetingItems.map(row => redactMeetingMediaFields(row)),
           total: meetingTotal.count,
           totalPages: Math.ceil(meetingTotal.count / pageSize),
         },
       };
     }),
 
-  getMany: protectedProcedure
+  getMany: workspaceProcedure("view")
     .input(agentsGetManySchema)
     .query(async ({ ctx, input }) => {
       const { search, page, pageSize } = input;
@@ -302,7 +303,7 @@ export const agentsRouter = createTRPCRouter({
         .from(agents)
         .where(
           and(
-            eq(agents.userId, ctx.auth.user.id),
+            eq(agents.workspaceId, ctx.workspace.id),
             search ? ilike(agents.name, containsPattern(search)) : undefined
           )
         )
@@ -315,7 +316,7 @@ export const agentsRouter = createTRPCRouter({
         .from(agents)
         .where(
           and(
-            eq(agents.userId, ctx.auth.user.id),
+            eq(agents.workspaceId, ctx.workspace.id),
             search ? ilike(agents.name, containsPattern(search)) : undefined
           )
         );
@@ -328,7 +329,7 @@ export const agentsRouter = createTRPCRouter({
       };
     }),
 
-  create: protectedProcedure
+  create: workspaceProcedure("create")
     .input(agentsInsertSchema)
     .mutation(async ({ input, ctx }) => {
       try {
@@ -337,13 +338,14 @@ export const agentsRouter = createTRPCRouter({
             .insert(agents)
             .values({
               ...input,
-              userId: ctx.auth.user.id,
+              userId: ctx.workspace.ownerUserId,
+              workspaceId: ctx.workspace.id,
             })
             .returning();
 
           await tx.insert(agentPromptVersions).values({
             agentId: createdAgent.id,
-            userId: ctx.auth.user.id,
+            userId: ctx.workspace.ownerUserId,
             versionNumber: 1,
             name: createdAgent.name,
             instructions: createdAgent.instructions,
@@ -364,7 +366,8 @@ export const agentsRouter = createTRPCRouter({
           .insert(agents)
           .values({
             ...input,
-            userId: ctx.auth.user.id,
+            userId: ctx.workspace.ownerUserId,
+            workspaceId: ctx.workspace.id,
           })
           .returning();
 
@@ -372,14 +375,14 @@ export const agentsRouter = createTRPCRouter({
       }
     }),
 
-  listVersions: protectedProcedure
+  listVersions: workspaceProcedure("view")
     .input(agentVersionsSchema)
     .query(async ({ ctx, input }) => {
       const [ownedAgent] = await db
         .select({ id: agents.id })
         .from(agents)
         .where(
-          and(eq(agents.id, input.agentId), eq(agents.userId, ctx.auth.user.id))
+          and(eq(agents.id, input.agentId), eq(agents.workspaceId, ctx.workspace.id))
         );
 
       if (!ownedAgent) {
@@ -399,13 +402,13 @@ export const agentsRouter = createTRPCRouter({
         .where(
           and(
             eq(agentPromptVersions.agentId, input.agentId),
-            eq(agentPromptVersions.userId, ctx.auth.user.id)
+            eq(agentPromptVersions.userId, ctx.workspace.ownerUserId)
           )
         )
         .orderBy(desc(agentPromptVersions.versionNumber));
     }),
 
-  restoreVersion: protectedProcedure
+  restoreVersion: workspaceProcedure("manage")
     .input(agentRestoreVersionSchema)
     .mutation(async ({ ctx, input }) => {
       return db.transaction(async (tx) => {
@@ -413,7 +416,7 @@ export const agentsRouter = createTRPCRouter({
           .select({ id: agents.id })
           .from(agents)
           .where(
-            and(eq(agents.id, input.agentId), eq(agents.userId, ctx.auth.user.id))
+            and(eq(agents.id, input.agentId), eq(agents.workspaceId, ctx.workspace.id))
           )
           .for("update");
 
@@ -433,7 +436,7 @@ export const agentsRouter = createTRPCRouter({
             and(
               eq(agentPromptVersions.id, input.versionId),
               eq(agentPromptVersions.agentId, input.agentId),
-              eq(agentPromptVersions.userId, ctx.auth.user.id)
+              eq(agentPromptVersions.userId, ctx.workspace.ownerUserId)
             )
           );
 
@@ -448,7 +451,7 @@ export const agentsRouter = createTRPCRouter({
             updatedAt: new Date(),
           })
           .where(
-            and(eq(agents.id, input.agentId), eq(agents.userId, ctx.auth.user.id))
+            and(eq(agents.id, input.agentId), eq(agents.workspaceId, ctx.workspace.id))
           )
           .returning();
 
@@ -458,7 +461,7 @@ export const agentsRouter = createTRPCRouter({
           .where(
             and(
               eq(agentPromptVersions.agentId, input.agentId),
-              eq(agentPromptVersions.userId, ctx.auth.user.id)
+              eq(agentPromptVersions.userId, ctx.workspace.ownerUserId)
             )
           )
           .orderBy(desc(agentPromptVersions.versionNumber))
@@ -466,7 +469,7 @@ export const agentsRouter = createTRPCRouter({
 
         await tx.insert(agentPromptVersions).values({
           agentId: input.agentId,
-          userId: ctx.auth.user.id,
+          userId: ctx.workspace.ownerUserId,
           versionNumber: getNextAgentVersionNumber(latestVersion?.versionNumber),
           name: restoredAgent.name,
           instructions: restoredAgent.instructions,

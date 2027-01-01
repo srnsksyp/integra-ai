@@ -12,6 +12,7 @@ import {
   jsonb,
   index,
   primaryKey,
+  foreignKey,
   uniqueIndex,
   check,
 } from "drizzle-orm/pg-core";
@@ -80,6 +81,27 @@ export const rateLimit = pgTable("rate_limit", {
   lastRequest: bigint("last_request", { mode: "number" }).notNull(),
 });
 
+export const workspaceRole = pgEnum("workspace_role", ["owner", "admin", "member", "viewer"]);
+export const workspaces = pgTable("workspaces", {
+  id: text("id").primaryKey().$defaultFn(() => nanoid()),
+  name: text("name").notNull(),
+  ownerUserId: text("owner_user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  personalUserId: text("personal_user_id").unique().references(() => user.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, table => [
+  uniqueIndex("workspaces_custodian_idx").on(table.id, table.ownerUserId),
+  check("workspaces_personal_owner_check", sql`${table.personalUserId} IS NULL OR ${table.personalUserId} = ${table.ownerUserId}`),
+]);
+export const workspaceMembers = pgTable("workspace_members", {
+  workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  role: workspaceRole("role").notNull(),
+}, table => [
+  primaryKey({ columns: [table.workspaceId, table.userId] }),
+  index("workspace_members_user_idx").on(table.userId),
+  uniqueIndex("workspace_members_one_owner_idx").on(table.workspaceId).where(sql`${table.role} = 'owner'`),
+]);
+
 export const agents = pgTable("agents", {
   id: text("id")
     .primaryKey()
@@ -92,7 +114,10 @@ export const agents = pgTable("agents", {
   voice: text("voice").notNull().default("alloy"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
-});
+  workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+}, table => [index("agents_workspace_idx").on(table.workspaceId), uniqueIndex("agents_workspace_id_idx").on(table.id, table.workspaceId),
+  foreignKey({ name: "agents_workspace_custodian_fk", columns: [table.workspaceId, table.userId], foreignColumns: [workspaces.id, workspaces.ownerUserId] }),
+]);
 
 export const agentPromptVersions = pgTable(
   "agent_prompt_versions",
@@ -142,7 +167,14 @@ export const meetingSeries = pgTable("meeting_series", {
   timezone: text("timezone").notNull(), endsAt: timestamp("ends_at", { withTimezone: true }),
   status: meetingSeriesStatus("status").notNull().default("active"),
   createdAt: timestamp("created_at").notNull().defaultNow(), updatedAt: timestamp("updated_at").notNull().defaultNow(),
-}, (table) => [index("meeting_series_user_status_idx").on(table.userId, table.status)]);
+  workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+}, (table) => [
+  index("meeting_series_user_status_idx").on(table.userId, table.status),
+  index("meeting_series_workspace_idx").on(table.workspaceId, table.status),
+  uniqueIndex("meeting_series_workspace_id_idx").on(table.id, table.workspaceId),
+  foreignKey({ name: "meeting_series_workspace_custodian_fk", columns: [table.workspaceId, table.userId], foreignColumns: [workspaces.id, workspaces.ownerUserId] }),
+  foreignKey({ name: "meeting_series_agent_workspace_fk", columns: [table.agentId, table.workspaceId], foreignColumns: [agents.id, agents.workspaceId] }),
+]);
 
 export const meetings = pgTable("meetings", {
   id: text("id")
@@ -179,7 +211,13 @@ export const meetings = pgTable("meetings", {
   databaseProvisioned: boolean("database_provisioned").notNull().default(true),
   streamProvisioned: boolean("stream_provisioned").notNull().default(false),
   webhookProvisioned: boolean("webhook_provisioned").notNull().default(false),
-});
+  workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+}, table => [
+  index("meetings_workspace_idx").on(table.workspaceId),
+  foreignKey({ name: "meetings_series_workspace_fk", columns: [table.seriesId, table.workspaceId], foreignColumns: [meetingSeries.id, meetingSeries.workspaceId] }),
+  foreignKey({ name: "meetings_workspace_custodian_fk", columns: [table.workspaceId, table.userId], foreignColumns: [workspaces.id, workspaces.ownerUserId] }),
+  foreignKey({ name: "meetings_agent_workspace_fk", columns: [table.agentId, table.workspaceId], foreignColumns: [agents.id, agents.workspaceId] }),
+]);
 
 // One reusable window per meeting and Stream sender, including after a restart.
 export const askAiRateLimits = pgTable(
@@ -640,6 +678,7 @@ export const meetingExportRequests = pgTable(
     id: text("id")
       .primaryKey()
       .$defaultFn(() => nanoid()),
+    workspaceId: text("workspace_id").notNull(),
     userId: text("user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
@@ -664,6 +703,7 @@ export const meetingExportRequests = pgTable(
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
   (table) => [
+    index("meeting_export_requests_workspace_created_idx").on(table.workspaceId, table.createdAt),
     index("meeting_export_requests_user_created_idx").on(
       table.userId,
       table.createdAt
@@ -681,6 +721,7 @@ export const meetingDeletionRequests = pgTable(
     id: text("id")
       .primaryKey()
       .$defaultFn(() => nanoid()),
+    workspaceId: text("workspace_id").notNull(),
     userId: text("user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
@@ -707,6 +748,7 @@ export const meetingDeletionRequests = pgTable(
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
   (table) => [
+    index("meeting_deletion_requests_workspace_created_idx").on(table.workspaceId, table.createdAt),
     uniqueIndex("meeting_deletion_requests_idempotency_idx")
       .on(table.idempotencyKey)
       .where(sql`${table.status} <> 'cancelled'`),
@@ -733,6 +775,7 @@ export const meetingDeletionAudit = pgTable(
     id: text("id")
       .primaryKey()
       .$defaultFn(() => nanoid()),
+    workspaceId: text("workspace_id"),
     userId: text("user_id").references(() => user.id, {
       onDelete: "set null",
     }),
@@ -758,6 +801,7 @@ export const meetingDeletionAudit = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (table) => [
+    index("meeting_deletion_audit_workspace_created_idx").on(table.workspaceId, table.createdAt),
     index("meeting_deletion_audit_user_created_idx").on(
       table.userId,
       table.createdAt

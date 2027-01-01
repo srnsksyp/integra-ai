@@ -174,3 +174,20 @@ for (const c of cases) {
     });
   });
 }
+
+it("separates the editable account policy from the selected workspace owner's read-only policy", async () => {
+  const html = await renderSection({
+    preview: { data: {
+      eligibleCount: 3, legalHoldCount: 1, canRunSweep: false,
+      policy: {
+        transcriptRetentionDays: 30, recordingRetentionDays: null,
+        autoDeleteEnabled: true, deletionMode: "redact_assets", requireExportBeforeDelete: true,
+      },
+    } },
+  });
+  assert.match(html, /Save My Account Policy/);
+  assert.match(html, /workspace owner’s retention policy \(read-only\)/);
+  assert.match(html, /Transcript retention: <\/dt><dd[^>]*>30/);
+  assert.match(html, /Recording retention: <\/dt><dd[^>]*>Keep indefinitely/);
+  assert.match(html, /<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*Run Workspace Sweep Now<\/button>/);
+});

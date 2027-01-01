@@ -36,7 +36,11 @@ describe("webhook crypto", () => {
     assert.equal(decryptWebhookSecret(encrypted2, key), secret);
 
     assert.throws(() => decryptWebhookSecret(encrypted1, "wrong-key"));
-    const tampered = `${encrypted1.slice(0, -2)}AA`;
+    const encryptedParts = encrypted1.split(":");
+    const tamperedCiphertext = Buffer.from(encryptedParts[4], "base64url");
+    tamperedCiphertext[0] ^= 0x01;
+    encryptedParts[4] = tamperedCiphertext.toString("base64url");
+    const tampered = encryptedParts.join(":");
     assert.throws(() => decryptWebhookSecret(tampered, key));
   });
 

@@ -19,7 +19,7 @@ import type { RetentionCandidateMeeting } from "./policy-logic";
 
 const MAX_CANDIDATE_BATCH_SIZE = 500;
 
-export function createDrizzleDeletionStore(): RetentionDeletionStore {
+export function createDrizzleDeletionStore(workspaceId?: string): RetentionDeletionStore {
   return {
     async getDeletionRequest(id: string, userId: string) {
       const [row] = await db
@@ -28,7 +28,8 @@ export function createDrizzleDeletionStore(): RetentionDeletionStore {
         .where(
           and(
             eq(meetingDeletionRequests.id, id),
-            eq(meetingDeletionRequests.userId, userId)
+            eq(meetingDeletionRequests.userId, userId),
+            workspaceId ? eq(meetingDeletionRequests.workspaceId, workspaceId) : undefined
           )
         );
       return (row as DeletionRequestRecord | undefined) ?? null;
@@ -46,6 +47,7 @@ export function createDrizzleDeletionStore(): RetentionDeletionStore {
           and(
             eq(meetingDeletionRequests.id, id),
             eq(meetingDeletionRequests.userId, userId),
+            workspaceId ? eq(meetingDeletionRequests.workspaceId, workspaceId) : undefined,
             inArray(meetingDeletionRequests.status, [
               "pending",
               "partial_failure",
@@ -68,7 +70,8 @@ export function createDrizzleDeletionStore(): RetentionDeletionStore {
         .where(
           and(
             eq(meetingDeletionRequests.id, id),
-            eq(meetingDeletionRequests.userId, userId)
+            eq(meetingDeletionRequests.userId, userId),
+            workspaceId ? eq(meetingDeletionRequests.workspaceId, workspaceId) : undefined
           )
         )
         .returning();
@@ -93,6 +96,7 @@ export function createDrizzleDeletionStore(): RetentionDeletionStore {
           and(
             eq(meetingDeletionRequests.id, id),
             eq(meetingDeletionRequests.userId, userId),
+            workspaceId ? eq(meetingDeletionRequests.workspaceId, workspaceId) : undefined,
             inArray(meetingDeletionRequests.status, [
               "pending",
               "partial_failure",
@@ -111,6 +115,7 @@ export function createDrizzleDeletionStore(): RetentionDeletionStore {
       const inserted = await db
         .insert(meetingDeletionRequests)
         .values({
+          workspaceId: workspaceId ?? sql<string>`(SELECT workspace_id FROM meetings WHERE id = ${input.meetingId} AND user_id = ${input.userId})`,
           userId: input.userId,
           meetingId: input.meetingId,
           targetMeetingId: input.meetingId,
@@ -139,6 +144,7 @@ export function createDrizzleDeletionStore(): RetentionDeletionStore {
           and(
             eq(meetingDeletionRequests.idempotencyKey, input.idempotencyKey),
             eq(meetingDeletionRequests.userId, input.userId),
+            workspaceId ? eq(meetingDeletionRequests.workspaceId, workspaceId) : undefined,
             ne(meetingDeletionRequests.status, "cancelled")
           )
         );
@@ -156,6 +162,7 @@ export function createDrizzleDeletionStore(): RetentionDeletionStore {
         .where(
           and(
             eq(meetingDeletionRequests.userId, input.userId),
+            workspaceId ? eq(meetingDeletionRequests.workspaceId, workspaceId) : undefined,
             eq(meetingDeletionRequests.targetMeetingId, input.meetingId),
             eq(meetingDeletionRequests.scope, input.scope),
             inArray(meetingDeletionRequests.status, ["pending", "in_progress"])
@@ -188,7 +195,7 @@ export function createDrizzleDeletionStore(): RetentionDeletionStore {
           redactedAt: meetings.redactedAt,
         })
         .from(meetings)
-        .where(and(eq(meetings.id, meetingId), eq(meetings.userId, userId)));
+        .where(and(eq(meetings.id, meetingId), eq(meetings.userId, userId), workspaceId ? eq(meetings.workspaceId, workspaceId) : undefined));
 
       return (row as RetentionCandidateMeeting | undefined) ?? null;
     },
@@ -224,6 +231,7 @@ export function createDrizzleDeletionStore(): RetentionDeletionStore {
         .where(
           and(
             eq(meetings.userId, userId),
+            workspaceId ? eq(meetings.workspaceId, workspaceId) : undefined,
             inArray(meetings.status, ["completed", "cancelled"]),
             cursor
               ? or(
@@ -257,6 +265,7 @@ export function createDrizzleDeletionStore(): RetentionDeletionStore {
           and(
             eq(meetings.id, meetingId),
             eq(meetings.userId, userId),
+            workspaceId ? eq(meetings.workspaceId, workspaceId) : undefined,
             eq(meetings.legalHold, false)
           )
         )
@@ -272,6 +281,7 @@ export function createDrizzleDeletionStore(): RetentionDeletionStore {
           and(
             eq(meetings.id, meetingId),
             eq(meetings.userId, userId),
+            workspaceId ? eq(meetings.workspaceId, workspaceId) : undefined,
             eq(meetings.legalHold, false)
           )
         )
@@ -281,7 +291,12 @@ export function createDrizzleDeletionStore(): RetentionDeletionStore {
     },
 
     async appendAuditLog(entry: AuditLogInput) {
+      // Worker audit events must still be attributable after a meeting is deleted.
+      const auditWorkspace = workspaceId ?? (entry.deletionRequestId
+        ? sql<string>`(SELECT workspace_id FROM meeting_deletion_requests WHERE id = ${entry.deletionRequestId} AND user_id = ${entry.userId})`
+        : sql<string>`(SELECT workspace_id FROM meetings WHERE id = ${entry.targetMeetingId ?? entry.meetingId} AND user_id = ${entry.userId})`);
       await db.insert(meetingDeletionAudit).values({
+        workspaceId: auditWorkspace,
         userId: entry.userId,
         actorId: entry.actorId,
         meetingId: entry.meetingId ?? null,

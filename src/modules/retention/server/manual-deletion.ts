@@ -9,6 +9,7 @@ import {
   meetings,
   retentionPolicies,
 } from "@/db/schema";
+import { personalWorkspaceId } from "@/modules/workspaces/server/access";
 import { inngest } from "@/inngest/client";
 
 import type { DeletionRequestRecord } from "./deletion-executor";
@@ -31,15 +32,15 @@ export {
 
 export type ManualDeletionMeetingRow = typeof meetings.$inferSelect;
 
-export function createDrizzleManualDeletionDeps(): ManualDeletionDeps<ManualDeletionMeetingRow> {
-  const store = createDrizzleDeletionStore();
+export function createDrizzleManualDeletionDeps(workspaceId?: string): ManualDeletionDeps<ManualDeletionMeetingRow> {
+  const store = createDrizzleDeletionStore(workspaceId);
 
   return {
     async getMeeting(meetingId, userId) {
       const [row] = await db
         .select()
         .from(meetings)
-        .where(and(eq(meetings.id, meetingId), eq(meetings.userId, userId)));
+        .where(and(eq(meetings.id, meetingId), eq(meetings.userId, userId), eq(meetings.workspaceId, workspaceId ?? personalWorkspaceId(userId))));
       return row ?? null;
     },
     async getPolicy(userId) {
@@ -83,6 +84,7 @@ export function createDrizzleManualDeletionDeps(): ManualDeletionDeps<ManualDele
       const [created] = await db
         .insert(meetingDeletionRequests)
         .values({
+          workspaceId: workspaceId ?? personalWorkspaceId(input.userId),
           userId: input.userId,
           meetingId: input.meetingId,
           targetMeetingId: input.meetingId,
@@ -106,6 +108,7 @@ export function createDrizzleManualDeletionDeps(): ManualDeletionDeps<ManualDele
     },
     async appendAuditLog(entry) {
       await db.insert(meetingDeletionAudit).values({
+        workspaceId: workspaceId ?? personalWorkspaceId(entry.userId),
         userId: entry.userId,
         actorId: entry.actorId,
         meetingId: entry.meetingId ?? null,

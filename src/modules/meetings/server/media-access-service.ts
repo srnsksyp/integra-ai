@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 
 import { db } from "@/db";
@@ -7,6 +7,7 @@ import {
   meetingAccessPolicies,
   meetingMediaAccessLogs,
   meetings,
+  workspaceMembers,
 } from "@/db/schema";
 import { streamVideo } from "@/lib/stream-video";
 
@@ -56,11 +57,12 @@ export function extractRequestContext(headers: Headers): MediaAccessRequestConte
   };
 }
 
-async function loadMeetingRecord(meetingId: string) {
+async function loadMeetingRecord(meetingId: string, actorUserId?: string) {
   const [row] = await db
     .select({
       id: meetings.id,
       userId: meetings.userId,
+      workspaceRole: workspaceMembers.role,
       recordingUrl: meetings.recordingUrl,
       transcriptUrl: meetings.transcriptUrl,
       policyAllowRecording: meetingAccessPolicies.allowRecording,
@@ -74,6 +76,7 @@ async function loadMeetingRecord(meetingId: string) {
       meetingAccessPolicies,
       eq(meetingAccessPolicies.meetingId, meetings.id)
     )
+    .innerJoin(workspaceMembers, and(eq(workspaceMembers.workspaceId, meetings.workspaceId), eq(workspaceMembers.userId, actorUserId ?? "")))
     .where(eq(meetings.id, meetingId));
 
   if (!row) return null;
@@ -81,6 +84,7 @@ async function loadMeetingRecord(meetingId: string) {
   const hasPolicyRow = row.policyVersion !== null;
 
   return {
+    workspaceRole: row.workspaceRole,
     meeting: {
       id: row.id,
       userId: row.userId,

@@ -20,7 +20,7 @@ test("agents.remove detaches history and rejects live meetings", async (t) => {
   // Session-local tables shadow any application tables on this connection.
   await client.query(`
     CREATE TEMP TABLE agents (
-      id text PRIMARY KEY, user_id text, name text, instructions text,
+      id text PRIMARY KEY, user_id text, workspace_id text NOT NULL, name text, instructions text,
       voice text, created_at timestamp, updated_at timestamp
     );
     CREATE TEMP TABLE meetings (
@@ -29,8 +29,9 @@ test("agents.remove detaches history and rejects live meetings", async (t) => {
       agent_id text NOT NULL CONSTRAINT "custom agent FK"
         REFERENCES agents(id) ON DELETE CASCADE
     );
-    INSERT INTO agents (id, user_id) VALUES
-      ('done', 'owner'), ('active', 'owner'), ('processing', 'owner');
+    INSERT INTO agents (id, user_id, workspace_id) VALUES
+      ('done', 'owner', 'personal'), ('active', 'owner', 'personal'),
+      ('processing', 'owner', 'personal'), ('foreign', 'another-owner', 'foreign');
     INSERT INTO meetings VALUES
       ('history', 'completed', 'Planning notes', 'https://example.org/transcript',
        'https://example.org/video', '2026-01-01 09:00', '2026-01-01 09:30', 'done');
@@ -58,20 +59,21 @@ test("agents.remove detaches history and rejects live meetings", async (t) => {
   mock(load.resolve("../../../db/index.ts"), { db: drizzle(client) });
   mock(load.resolve("../../../trpc/init.ts"), {
     createTRPCRouter: trpc.router,
-    protectedProcedure: trpc.procedure,
+    workspaceProcedure: () => trpc.procedure,
   });
   mock(load.resolve("../../../lib/stream-video.ts"), {
     streamVideo: { deleteUsers: async ({ user_ids }) => deleted.push(...user_ids) },
   });
   const { agentsRouter } = load("../server/procedures.ts");
-  const caller = agentsRouter.createCaller({ auth: { user: { id: "owner" } } });
+  const caller = agentsRouter.createCaller({ auth: { user: { id: "owner" } }, workspace: { id: "personal", role: "owner" } });
   await caller.remove({ id: "done" });
   assert.deepEqual(await history(), { ...before, agent_id: null });
 
   for (const id of ["active", "processing"]) {
     await assert.rejects(caller.remove({ id }), { code: "BAD_REQUEST" });
   }
+  await assert.rejects(caller.remove({ id: "foreign" }), { code: "NOT_FOUND" });
   const remaining = await client.query("SELECT id FROM agents ORDER BY id");
-  assert.deepEqual(remaining.rows, [{ id: "active" }, { id: "processing" }]);
+  assert.deepEqual(remaining.rows, [{ id: "active" }, { id: "foreign" }, { id: "processing" }]);
   assert.deepEqual(deleted, ["done"]);
 });

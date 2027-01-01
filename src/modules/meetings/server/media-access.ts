@@ -299,9 +299,8 @@ export function evaluateMediaAccess(input: {
   const effectivePolicy = resolveEffectiveMediaPolicy(input.policy);
   const allowedRoles = input.allowedRoles ?? DEFAULT_ALLOWED_WORKSPACE_ROLES;
   const effectiveRole: WorkspaceMediaRole | null =
-    input.actorUserId === input.meeting.userId
-      ? "owner"
-      : (input.workspaceRole ?? null);
+    input.workspaceRole !== undefined ? input.workspaceRole :
+      input.actorUserId === input.meeting.userId ? "owner" : null;
 
   if (!effectiveRole || !allowedRoles.includes(effectiveRole)) {
     return {

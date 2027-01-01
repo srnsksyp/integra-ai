@@ -213,6 +213,28 @@ export function buildUnsubscribeUrl(
 }
 
 /**
+ * Verification URLs are credentials: never send them through the console fallback.
+ */
+export async function sendAccountVerificationEmail(
+  to: string,
+  url: string,
+  options?: Parameters<typeof sendEmail>[1]
+): Promise<void> {
+  if (resolveEmailConfig(options?.env).provider !== "resend") {
+    throw new Error("Email verification delivery is not configured");
+  }
+  const result = await sendEmail({
+    to,
+    subject: "Verify your Integra.AI email",
+    text: `Verify your email: ${url}\nIf you did not request this, ignore this email.`,
+    html: `<p><a href="${escapeHtml(url)}">Verify your email</a></p><p>If you did not request this, ignore this email.</p>`,
+  }, options);
+  if (!result.ok || result.provider !== "resend") {
+    throw new Error("Unable to send verification email");
+  }
+}
+
+/**
  * Send an email through the configured provider abstraction.
  * Defaults to a safe console fallback when no provider credentials exist.
  */

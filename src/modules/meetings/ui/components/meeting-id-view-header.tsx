@@ -38,8 +38,8 @@ interface Props {
   agenda: string | null;
   scheduledAt: Date | null;
   legalHold?: boolean;
-  onEdit: () => void;
-  onRemove: () => void;
+  onEdit?: () => void;
+  onRemove?: () => void;
   onToggleLegalHold?: () => void;
   onExport?: (format: "json" | "markdown") => void;
 }
@@ -129,9 +129,9 @@ export const MeetingIdViewHeader = ({
             >
                 <LinkIcon className="size-4 text-black" /> Copy Link
             </DropdownMenuItem>
-            <DropdownMenuItem onClick={onEdit} className="cursor-pointer">
+            {onEdit && <DropdownMenuItem onClick={onEdit} className="cursor-pointer">
                 <PencilIcon className="size-4 text-black" /> Edit
-            </DropdownMenuItem>
+            </DropdownMenuItem>}
             {onExport && (
               <>
                 <DropdownMenuItem
@@ -157,9 +157,9 @@ export const MeetingIdViewHeader = ({
                 {legalHold ? "Release Legal Hold" : "Place Legal Hold"}
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem onClick={onRemove} className="cursor-pointer">
+            {onRemove && <DropdownMenuItem onClick={onRemove} className="cursor-pointer">
                 <TrashIcon className="size-4 text-black" /> Delete / Redact
-            </DropdownMenuItem>
+            </DropdownMenuItem>}
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

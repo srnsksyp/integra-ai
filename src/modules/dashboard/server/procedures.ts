@@ -2,13 +2,13 @@ import { and, count, desc, eq, sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import { agents, meetings } from "@/db/schema";
-import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
+import { createTRPCRouter, workspaceProcedure } from "@/trpc/init";
 
 const ACTIVITY_DAYS = 14;
 
 export const dashboardRouter = createTRPCRouter({
-  getOverview: protectedProcedure.query(async ({ ctx }) => {
-    const userId = ctx.auth.user.id;
+  getOverview: workspaceProcedure("view").query(async ({ ctx }) => {
+    const workspaceId = ctx.workspace.id;
 
     const [
       [meetingTotals],
@@ -26,11 +26,11 @@ export const dashboardRouter = createTRPCRouter({
           durationSeconds: sql<number>`coalesce(sum(extract(epoch from (${meetings.endedAt} - ${meetings.startedAt}))) filter (where ${meetings.startedAt} is not null and ${meetings.endedAt} is not null), 0)`,
         })
         .from(meetings)
-        .where(eq(meetings.userId, userId)),
+        .where(eq(meetings.workspaceId, workspaceId)),
       db
         .select({ total: count() })
         .from(agents)
-        .where(eq(agents.userId, userId)),
+        .where(eq(agents.workspaceId, workspaceId)),
       db
         .select({
           date: sql<string>`to_char(date_trunc('day', ${meetings.createdAt}), 'YYYY-MM-DD')`,
@@ -39,7 +39,7 @@ export const dashboardRouter = createTRPCRouter({
         .from(meetings)
         .where(
           and(
-            eq(meetings.userId, userId),
+            eq(meetings.workspaceId, workspaceId),
             sql`${meetings.createdAt} >= date_trunc('day', now()) - interval '13 days'`
           )
         )
@@ -51,7 +51,7 @@ export const dashboardRouter = createTRPCRouter({
           total: count(),
         })
         .from(meetings)
-        .where(eq(meetings.userId, userId))
+        .where(eq(meetings.workspaceId, workspaceId))
         .groupBy(meetings.status),
       db
         .select({
@@ -64,10 +64,10 @@ export const dashboardRouter = createTRPCRouter({
           meetings,
           and(
             eq(meetings.agentId, agents.id),
-            eq(meetings.userId, userId)
+            eq(meetings.workspaceId, workspaceId)
           )
         )
-        .where(eq(agents.userId, userId))
+        .where(eq(agents.workspaceId, workspaceId))
         .groupBy(agents.id, agents.name, agents.createdAt)
         .orderBy(desc(count(meetings.id)), desc(agents.createdAt))
         .limit(5),
@@ -82,7 +82,7 @@ export const dashboardRouter = createTRPCRouter({
         })
         .from(meetings)
         .leftJoin(agents, eq(meetings.agentId, agents.id))
-        .where(eq(meetings.userId, userId))
+        .where(eq(meetings.workspaceId, workspaceId))
         .orderBy(
           sql`case when ${meetings.status} in ('upcoming', 'active') then 0 else 1 end`,
           desc(meetings.createdAt),

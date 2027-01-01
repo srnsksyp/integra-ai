@@ -26,7 +26,7 @@ export interface MediaAccessRequestContext {
 }
 
 export interface MediaAccessOrchestratorDeps {
-  loadMeetingRecord: (meetingId: string) => Promise<MeetingMediaRecord | null>;
+  loadMeetingRecord: (meetingId: string, actorUserId?: string) => Promise<MeetingMediaRecord | null>;
   writeAuditLog: (
     entry: ReturnType<typeof sanitizeMediaAuditEntry>
   ) => Promise<void>;
@@ -79,7 +79,7 @@ export async function issueSignedMediaUrlWithDeps(
   }
 ): Promise<IssueSignedMediaUrlResult> {
   const record = params.actorUserId
-    ? await deps.loadMeetingRecord(params.meetingId)
+    ? await deps.loadMeetingRecord(params.meetingId, params.actorUserId)
     : null;
 
   const evaluation = evaluateMediaAccess({
@@ -87,7 +87,7 @@ export async function issueSignedMediaUrlWithDeps(
     meeting: record?.meeting ?? null,
     policy: record?.policy ?? null,
     asset: params.asset,
-    workspaceRole: record?.workspaceRole ?? null,
+    workspaceRole: record?.workspaceRole,
   });
 
   if (!evaluation.allowed) {
@@ -198,13 +198,13 @@ export async function authorizeMediaDownloadWithDeps(
     };
   }
 
-  const record = await deps.loadMeetingRecord(params.meetingId);
+  const record = await deps.loadMeetingRecord(params.meetingId, params.actorUserId);
   const evaluation = evaluateMediaAccess({
     actorUserId: params.actorUserId,
     meeting: record?.meeting ?? null,
     policy: record?.policy ?? null,
     asset: params.asset,
-    workspaceRole: record?.workspaceRole ?? null,
+    workspaceRole: record?.workspaceRole,
   });
 
   if (!evaluation.allowed) {

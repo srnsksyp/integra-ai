@@ -522,6 +522,10 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
     if (!existingMeeting) {
       return NextResponse.json({ error: "Meeting not found" }, { status: 404 });
     }
+    // Workspace chat is not enabled until provider membership is isolated.
+    if (existingMeeting.workspaceId !== "personal:" + existingMeeting.userId || userId !== existingMeeting.userId) {
+      return NextResponse.json({ status: "skipped", reason: "workspace_chat_disabled" });
+    }
     if (existingMeeting.redactedAt) {
       return NextResponse.json({
         status: "skipped",

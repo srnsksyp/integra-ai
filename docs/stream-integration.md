@@ -101,26 +101,7 @@ await streamVideo.upsertUsers([
 ]);
 ```
 
-The protected `meetings.generateChatToken` mutation creates a Chat token for the authenticated user's ID and provisions that user with `streamChat.upsertUser`. Chat uses the same name, fallback avatar and regular user role as Video:
-
-```ts
-const now = Math.floor(Date.now() / 1000);
-const token = streamChat.createToken(
-  ctx.auth.user.id,
-  now + 3600,
-  now - 60
-);
-await streamChat.upsertUser(
-  withRegularStreamRole({
-    id: ctx.auth.user.id,
-    name: ctx.auth.user.name,
-    image:
-      ctx.auth.user.image ??
-      generateAvatarUri({ seed: ctx.auth.user.name, variant: "initials" }),
-  })
-);
-return token;
-```
+The protected `meetings.generateChatToken` mutation takes a `meetingId`, checks that the signed-in user owns that meeting, upserts the user with the same name, avatar and regular role, sets up the meeting's channel and then returns a Chat token.
 
 These are separate Stream product user records. The Video meeting-creation path also calls `streamVideo.upsertUsers` for its associated agent, and the Ask AI webhook path calls `streamChat.upsertUser` for the replying agent; those are separate server-controlled agent provisioning paths, not the regular-user token mutations.
 
@@ -136,7 +117,8 @@ In [`src/modules/meetings/server/procedures.ts`](../src/modules/meetings/server/
 
 1. Upserts the authenticated user into Stream Video with their Integra ID, name, image and enforced `user` role. If the auth profile has no image, it generates an initials avatar.
 2. Computes `now = Math.floor(Date.now() / 1000)`, sets `exp` to `now + 3600` (1 hour), and sets `iat` to `now - 60` (backdated by 60 seconds so small clock differences between this server and Stream do not make a new token look issued in the future).
-3. Calls `streamVideo.generateUserToken({ user_id: ctx.auth.user.id, exp: expirationTime, iat: issuedAt })` for the authenticated user's ID and returns the token.
+3. Makes the call's members exactly the owner and the meeting's agent.
+4. Returns `streamVideo.generateCallToken(...)`, scoped to that one call through `call_cids`.
 
 [`CallConnect`](../src/modules/call/ui/components/call-connect.tsx) supplies the mutation as the Video SDK's `tokenProvider`. The browser does not receive the Video secret.
 
@@ -144,9 +126,10 @@ In [`src/modules/meetings/server/procedures.ts`](../src/modules/meetings/server/
 
 The `generateChatToken` protected mutation in [`src/modules/meetings/server/procedures.ts`](../src/modules/meetings/server/procedures.ts):
 
-1. Computes `now = Math.floor(Date.now() / 1000)` and creates a Chat token for `ctx.auth.user.id` with `streamChat.createToken(ctx.auth.user.id, now + 3600, now - 60)`.
+1. Requires `{ meetingId }` and rejects anyone but the meeting owner.
 2. Upserts the ID, name and image with the enforced `user` role.
-3. Returns the token string directly to the provider in `ChatUI`.
+3. Creates the `messaging` channel on the server and leaves the owner as its only human member.
+4. Returns the token string to the provider in `ChatUI`.
 
 Chat tokens explicitly expire after **1 hour** (`exp = now + 3600`) so a leaked token does not remain valid indefinitely, and `iat` is backdated by **60 seconds** (`now - 60`) to allow for small clock differences. [`ChatUI`](../src/modules/meetings/ui/components/chat-ui.tsx) supplies a token-provider callback to `useCreateChatClient`; the callback requests a token from the protected mutation and throws on failure. The code does not implement a separate client-side token refresh timer.
 
@@ -170,7 +153,7 @@ Chat tokens explicitly expire after **1 hour** (`exp = now + 3600`) so a leaked 
 [`ChatUI`](../src/modules/meetings/ui/components/chat-ui.tsx):
 
 1. Creates the Chat client with `NEXT_PUBLIC_STREAM_CHAT_API_KEY`, the session profile and the `generateChatToken` provider.
-2. Creates a `messaging` channel whose ID is the meeting ID and whose initial member is the current user.
+2. Opens the `messaging` channel the server created for the meeting ID.
 3. Registers Stream connection-state listeners and browser `online`/`offline` listeners. It shows connecting, disconnected or reconnecting status in the UI.
 4. Removes those listeners and clears its channel state on effect cleanup. On a token initialization error, its Retry action resets the error and retries client initialization.
 
@@ -331,3 +314,12 @@ For the Stream clients specifically, the required pairs are `NEXT_PUBLIC_STREAM_
 - [ ] Sign in, join a Video meeting, and verify call lifecycle, transcription and recording delivery.
 - [ ] Open a completed meeting's Ask AI tab and verify that Chat connects and receives a reply.
 - [ ] Keep `.env.local` private; never commit or paste secrets into logs, issues or documentation.
+
+## Required dashboard permissions
+
+The server grants access by membership: it adds the meeting owner and agent as call members, and creates each chat channel with the owner as its member. Stream's permission settings must match, or any signed-in user of the Stream app can still use a call or channel whose ID they know.
+
+- Video, call type `default`: remove the permissions to create and join calls from the `user` role; allow joining for call members.
+- Chat, channel type `messaging`: remove the permissions to create channels and to add or remove members from the `user` role.
+
+Test these in a staging Stream app before changing production.

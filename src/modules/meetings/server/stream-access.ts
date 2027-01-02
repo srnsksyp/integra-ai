@@ -36,3 +36,38 @@ export async function syncCallMembers(call: MemberCall, userIds: string[]) {
     ...(stale.length > 0 ? { remove_members: stale } : {}),
   });
 }
+
+interface ServerChannel {
+  create(): Promise<{ members?: { user_id?: string }[] }>;
+  addMembers(ids: string[]): Promise<unknown>;
+  removeMembers(ids: string[]): Promise<unknown>;
+}
+
+interface ChannelFactory<C> {
+  channel(
+    type: string,
+    id: string,
+    data: { created_by_id: string }
+  ): C;
+}
+
+/**
+ * Create the meeting's chat channel on the server (a no-op if it exists) and
+ * leave the owner as its only human member.
+ */
+export async function ensureMeetingChannel<C extends ServerChannel>(
+  client: ChannelFactory<C>,
+  meetingId: string,
+  { ownerId, agentId }: { ownerId: string; agentId: string | null }
+) {
+  const channel = client.channel(CHAT_CHANNEL_TYPE, meetingId, {
+    created_by_id: ownerId,
+  });
+  const { members = [] } = await channel.create();
+  await channel.addMembers([ownerId]);
+
+  const stale = members
+    .map((member) => member.user_id)
+    .filter((id): id is string => !!id && id !== ownerId && id !== agentId);
+  if (stale.length > 0) await channel.removeMembers(stale);
+}

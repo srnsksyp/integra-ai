@@ -61,7 +61,12 @@ import { bulkCancelMeetings, bulkDeleteMeetings } from "./bulk-actions";
 import { streamChat } from "@/lib/stream-chat";
 import { fetchTranscriptText, parseTranscript, TranscriptError } from "./fetch-transcript";
 import { withRegularStreamRole } from "./stream-user";
-import { CALL_TYPE, meetingCallCid, syncCallMembers } from "./stream-access";
+import {
+  CALL_TYPE,
+  ensureMeetingChannel,
+  meetingCallCid,
+  syncCallMembers,
+} from "./stream-access";
 import { generateJoinToken } from "./meeting-join-authorization";
 import { toTranscriptTRPCError } from "./transcript-trpc-error";
 import { inngest } from "@/inngest/client";
@@ -503,26 +508,42 @@ export const meetingsRouter = createTRPCRouter({
 
       return { status: "processing" as const };
     }),
-  generateChatToken: protectedProcedure.mutation(async ({ ctx }) => {
-    const now = Math.floor(Date.now() / 1000);
-    // Expires after one hour, so a leaked token does not work forever. The
-    // issued-at time is 60 seconds back to allow for small clock differences.
-    const token = streamChat.createToken(
-      ctx.auth.user.id,
-      now + 3600,
-      now - 60
-    );
-    await streamChat.upsertUser(
-      withRegularStreamRole({
-        id: ctx.auth.user.id,
-        name: ctx.auth.user.name,
-        image:
-          ctx.auth.user.image ??
-          generateAvatarUri({ seed: ctx.auth.user.name, variant: "initials" }),
-      })
-    );
-    return token;
-  }),
+  generateChatToken: protectedProcedure
+    .input(z.object({ meetingId: z.string().min(1) }))
+    .mutation(async ({ ctx, input }) => {
+      const [meeting] = await db
+        .select({ agentId: meetings.agentId })
+        .from(meetings)
+        .where(
+          and(
+            eq(meetings.id, input.meetingId),
+            eq(meetings.userId, ctx.auth.user.id)
+          )
+        );
+      if (!meeting) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Meeting not found" });
+      }
+
+      await streamChat.upsertUser(
+        withRegularStreamRole({
+          id: ctx.auth.user.id,
+          name: ctx.auth.user.name,
+          image:
+            ctx.auth.user.image ??
+            generateAvatarUri({ seed: ctx.auth.user.name, variant: "initials" }),
+        })
+      );
+      await ensureMeetingChannel(streamChat, input.meetingId, {
+        ownerId: ctx.auth.user.id,
+        agentId: meeting.agentId,
+      });
+
+      // Stream Chat tokens identify a user, not a channel: channel access
+      // comes from the membership set above. Expires after one hour; the
+      // issued-at time is 60 seconds back to allow for small clock differences.
+      const now = Math.floor(Date.now() / 1000);
+      return streamChat.createToken(ctx.auth.user.id, now + 3600, now - 60);
+    }),
   getTranscript: protectedProcedure
     .input(z.object({ id: z.string() }))
     .query(async ({ input, ctx }) => {

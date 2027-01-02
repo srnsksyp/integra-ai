@@ -143,8 +143,8 @@ row contains `id`, `name`, `userId`, `agentId`, `status`, `startedAt`,
 | `meetings.getOne` | Query | `{ id: string }` | Selects an owned meeting and joins its agent. | Meeting fields plus `agent` (full agent row) and `duration` (epoch seconds from `ended_at - started_at`). | `NOT_FOUND` if no owned meeting is returned. |
 | `meetings.getMany` | Query | `{ page?, pageSize?, search?, agentId?, status?, from?, to? }` | Lists owned meetings joined with agents. Filters by name, agent, status, and inclusive `createdAt` bounds when supplied. Order is `createdAt` descending, then `id` descending. | `{ items: array of meeting rows with agent and duration, total: number, totalPages: number }`. | Zod input validation; no explicit `TRPCError` in the procedure. |
 | `meetings.getTranscript` | Query | `{ id: string }` | Requires an owned meeting. If it has a transcript URL, fetches and parses JSONL, then decorates each item with speaker name and image. | `[]` if there is no transcript URL; otherwise an array of transcript items with `user: { name, image }`. | `NOT_FOUND` if no owned meeting; transcript retrieval/parsing errors are listed in [Error reference](#7-error-reference). |
-| `meetings.generateToken` | Mutation | No input | Upserts the authenticated user in Stream Video with `admin` role and a profile image (or generated initials avatar), then generates a token for that user ID. | Stream Video token string. | No procedure-specific `TRPCError`; Stream SDK failures are not mapped here. |
-| `meetings.generateChatToken` | Mutation | No input | Creates a Stream Chat token and upserts the authenticated user’s ID, name and image with the `user` role. | Stream Chat token string. | No procedure-specific `TRPCError`; Stream SDK failures are not mapped here. |
+| `meetings.generateToken` | Mutation | `{ id: string }` | Requires an owned, joinable meeting. Upserts the user and agent, sets the call members, then issues a token scoped to that call. | Stream Video token string. | `NOT_FOUND`, `CONFLICT`. |
+| `meetings.generateChatToken` | Mutation | `{ meetingId: string }` | Requires an owned meeting. Creates its chat channel on the server, then issues a one-hour Chat token. | Stream Chat token string. | `NOT_FOUND`. |
 | `meetings.retrySummaryProcessing` | Mutation | `{ id: string }` | Requires an owned meeting with the failure message and transcript URL. The atomic claim only updates a row still `cancelled` with that failure message; it sets `processing` and clears the summary before sending the event. | `{ status: "processing" }`. | `NOT_FOUND`, `BAD_REQUEST`, `CONFLICT`, or `INTERNAL_SERVER_ERROR`; exact conditions are in [Error reference](#7-error-reference). |
 
 `meetings.getOne` and each `meetings.getMany.items` entry contain the raw
@@ -170,10 +170,7 @@ adds `user.name` and `user.image`. Unknown speaker IDs receive the name
 image or a generated initials avatar; agent speakers use a generated
 `botttsNeutral` avatar.
 
-`meetings.generateToken` sets `exp` to the current Unix time plus 3,600
-seconds. It also passes `validity_in_seconds` as the current Unix time minus
-60 seconds, as written in the implementation. This reference does not infer
-additional token semantics from that argument.
+`meetings.generateToken` issues a call token with `exp` one hour ahead and `iat` 60 seconds back.
 
 The database schema declares timestamps as Drizzle `timestamp` columns. The
 tRPC initialization does not configure a custom transformer (`superjson` is
@@ -214,7 +211,6 @@ No procedure accepts nested input objects or arrays.
 | `meetings.getMany` | `from` | datetime string, `""`, or `null` | No | Datetime uses `z.string().datetime()`; empty/null/omitted skips the lower date bound. |
 | `meetings.getMany` | `to` | datetime string, `""`, or `null` | No | Datetime uses `z.string().datetime()`; empty/null/omitted skips the upper date bound. |
 | `meetings.create`, `meetings.update` | — | — | — | Use `meetingsInsertSchema` or `meetingsUpdateSchema` above. |
-| `meetings.generateToken`, `meetings.generateChatToken` | — | — | — | No `.input()` schema is declared. |
 
 The meeting date filters apply to `meetings.createdAt`: `from` is inclusive
 (`createdAt >= from`) and `to` is inclusive (`createdAt <= to`). In both

@@ -46,6 +46,11 @@ import { buildMeetingAgentInstructions } from "@/modules/meetings/utils/build-me
 import { SUMMARY_FAILURE_MESSAGE } from "@/modules/meetings/utils/summary-processing";
 import { handleTranscriptReady } from "@/modules/meetings/server/transcript-ready";
 import { verifyWebhookApiKey } from "@/lib/webhook-auth";
+import {
+  streamConfigProblems,
+  streamCredentials,
+  webhookSources,
+} from "@/lib/stream-config";
 import { emitMeetingWebhookEvent } from "@/modules/webhooks/server/emit";
 
 const openaiClient = new OpenAI({ apiKey: process.env.OPENAI_API_KEY! });
@@ -102,9 +107,12 @@ async function loadTranscriptContext(transcriptUrl: string | null) {
   }
 }
 
-function verifySignatureWithSDK(body: string, signature: string): boolean {
-  return streamVideo.verifyWebhook(body, signature);
+for (const problem of streamConfigProblems(streamCredentials())) {
+  console.warn(`[stream] ${problem}`);
 }
+
+const keyMatches = (provided: string | null, expected?: string) =>
+  verifyWebhookApiKey(provided, expected).ok;
 
 const webhookStore = {
   async claim(eventId: string) {
@@ -130,17 +138,16 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const apiKeyCheck = verifyWebhookApiKey(apiKey, process.env.NEXT_PUBLIC_STREAM_VIDEO_API_KEY);
-  if (!apiKeyCheck.ok) {
-    return NextResponse.json(
-      { error: apiKeyCheck.error },
-      { status: 401 }
-    );
+  // The API key says which Stream app sent this, and so which secret signed it.
+  const source = webhookSources(apiKey, streamCredentials(), keyMatches);
+  if (!source.video && !source.chat) {
+    return NextResponse.json({ error: "Invalid API key" }, { status: 401 });
   }
 
   const body = await req.text();
 
-  if (!verifySignatureWithSDK(body, signature)) {
+  const verifier = source.video ? streamVideo : streamChat;
+  if (!verifier.verifyWebhook(body, signature)) {
     return NextResponse.json({ error: "Invalid signature" }, { status: 401 });
   }
 
@@ -155,6 +162,11 @@ export async function POST(req: NextRequest) {
   if (!payload || typeof payload !== "object" || !("type" in payload) ||
       typeof payload.type !== "string") {
     return NextResponse.json({ error: "Missing event type" }, { status: 400 });
+  }
+
+  // With two Stream apps, each may only send its own kind of event.
+  if (payload.type.startsWith("call.") ? !source.video : !source.chat) {
+    return NextResponse.json({ status: "ignored" });
   }
 
   const id = webhookEventId(req.headers.get("x-webhook-id"), payload);

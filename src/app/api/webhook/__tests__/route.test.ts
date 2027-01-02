@@ -4,6 +4,7 @@ import test from "node:test";
 import { getTableName, type Table } from "drizzle-orm";
 
 const VIDEO_KEY = "video-key";
+const CHAT_KEY = "chat-key";
 
 const meeting = {
   id: "meeting-1",
@@ -76,9 +77,15 @@ function loadRoute(t: import("node:test").TestContext) {
   const load = createRequire(__filename);
   const services: Record<string, object> = {
     "@/db": { db },
-    "@/lib/stream-video": { streamVideo: { verifyWebhook: () => true } },
+    "@/lib/stream-video": {
+      streamVideo: { verifyWebhook: (_: string, signature: string) => signature === "video" },
+    },
     "@/lib/stream-chat": {
-      streamChat: { channel: () => channel, upsertUser: async () => {} },
+      streamChat: {
+        channel: () => channel,
+        upsertUser: async () => {},
+        verifyWebhook: (_: string, signature: string) => signature === "chat",
+      },
     },
     "@/inngest/client": { inngest: { send: async () => {} } },
     "@/lib/avatar": { generateAvatarUri: () => "" },
@@ -98,16 +105,23 @@ function loadRoute(t: import("node:test").TestContext) {
     });
   }
   process.env.NEXT_PUBLIC_STREAM_VIDEO_API_KEY = VIDEO_KEY;
+  process.env.NEXT_PUBLIC_STREAM_CHAT_API_KEY = CHAT_KEY;
 
   const { POST } = load("../route");
-  const deliver = (body: object) =>
-    POST(
+  // By default each event arrives from the Stream app that would send it.
+  const deliver = (body: { type: string; [field: string]: unknown }, key?: string, signature?: string) => {
+    const app = body.type.startsWith("call.") ? "video" : "chat";
+    return POST(
       new Request("http://localhost/api/webhook", {
         method: "POST",
-        headers: { "x-signature": "signature", "x-api-key": VIDEO_KEY },
+        headers: {
+          "x-signature": signature ?? app,
+          "x-api-key": key ?? (app === "video" ? VIDEO_KEY : CHAT_KEY),
+        },
         body: JSON.stringify(body),
       })
     ) as Promise<Response>;
+  };
 
   return { deliver, touched, prompts };
 }
@@ -153,3 +167,19 @@ for (const type of ["call.session_started", "call.session_ended"]) {
     assert.deepEqual(app.touched, []);
   });
 }
+
+test("each Stream app's key, signature and events must match", async (t) => {
+  const app = loadRoute(t);
+  const status = async (body: { type: string }, key: string, signature: string) =>
+    (await app.deliver(body, key, signature)).status;
+
+  assert.equal(await status(question("owner"), "unknown", "chat"), 401);
+  assert.equal(await status(question("owner"), CHAT_KEY, "video"), 401);
+  assert.equal(await status(question("owner"), VIDEO_KEY, "chat"), 401);
+
+  // Correctly signed, but the wrong product for the event.
+  const crossed = await app.deliver(question("owner"), VIDEO_KEY, "video");
+  assert.deepEqual(await crossed.json(), { status: "ignored" });
+
+  assert.deepEqual(app.touched, []);
+});

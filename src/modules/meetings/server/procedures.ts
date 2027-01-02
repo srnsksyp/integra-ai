@@ -58,6 +58,8 @@ import {
 import { isValidIanaTimezone, nextOccurrenceInTimeZone, occurrenceKey, type Recurrence } from "../utils/recurrence";
 import { provisionMeeting, retireMeetingCall } from "./provision-meeting";
 import { bulkCancelMeetings, bulkDeleteMeetings } from "./bulk-actions";
+import { removeMeetingStreamResources } from "./stream-cleanup";
+import { createStreamAssetDeleter } from "@/modules/retention/server/stream-assets";
 import { streamChat } from "@/lib/stream-chat";
 import { fetchTranscriptText, parseTranscript, TranscriptError } from "./fetch-transcript";
 import { withRegularStreamRole } from "./stream-user";
@@ -263,13 +265,13 @@ export const meetingsRouter = createTRPCRouter({
     if (input.endsAt && new Date(input.endsAt) < cutoff) throw new TRPCError({ code: "BAD_REQUEST", message: "Series end must be after the edit cutoff" });
     const [existingSeries] = await db.select().from(meetingSeries).where(and(eq(meetingSeries.id, input.id), eq(meetingSeries.userId, ctx.auth.user.id), eq(meetingSeries.status, "active")));
     if (!existingSeries) throw new TRPCError({ code: "NOT_FOUND", message: "Active meeting series not found" });
-    const future = await db.select({ id: meetings.id }).from(meetings).where(and(eq(meetings.seriesId, input.id), eq(meetings.userId, ctx.auth.user.id), gte(meetings.scheduledAt, cutoff), eq(meetings.status, "upcoming"), eq(meetings.occurrenceModified, false), eq(meetings.streamProvisioned, true)));
-    for (const meeting of future) await retireMeetingCall(meeting.id);
-    return db.transaction(async (tx) => {
+    let removedIds: string[] = [];
+    const updatedSeries = await db.transaction(async (tx) => {
       const [current] = await tx.select().from(meetingSeries).where(and(eq(meetingSeries.id, input.id), eq(meetingSeries.userId, ctx.auth.user.id), eq(meetingSeries.status, "active")));
       if (!current) throw new TRPCError({ code: "NOT_FOUND", message: "Active meeting series not found" });
       const [series] = await tx.update(meetingSeries).set({ name: input.name ?? current.name, agenda: input.agenda === undefined ? current.agenda : input.agenda, recurrence: input.recurrence ?? current.recurrence, timezone: input.timezone ?? current.timezone, endsAt: input.endsAt === undefined ? current.endsAt : input.endsAt ? new Date(input.endsAt) : null, updatedAt: new Date() }).where(and(eq(meetingSeries.id, input.id), eq(meetingSeries.userId, ctx.auth.user.id))).returning();
-      await tx.delete(meetings).where(and(eq(meetings.seriesId, input.id), eq(meetings.userId, ctx.auth.user.id), gte(meetings.scheduledAt, cutoff), eq(meetings.status, "upcoming"), eq(meetings.occurrenceModified, false)));
+      const removed = await tx.delete(meetings).where(and(eq(meetings.seriesId, input.id), eq(meetings.userId, ctx.auth.user.id), gte(meetings.scheduledAt, cutoff), eq(meetings.status, "upcoming"), eq(meetings.occurrenceModified, false))).returning({ id: meetings.id });
+      removedIds = removed.map((row) => row.id);
       const end = series.endsAt && new Date(series.endsAt) < new Date(Date.now() + 30 * 86400000) ? new Date(series.endsAt) : new Date(Date.now() + 30 * 86400000);
       const rows = []; let cursor = new Date(series.startsAt);
       while (cursor < cutoff) cursor = nextOccurrenceInTimeZone(cursor, series.recurrence as Recurrence, series.timezone, series.recurrenceDay ?? undefined);
@@ -277,6 +279,8 @@ export const meetingsRouter = createTRPCRouter({
       if (rows.length) await tx.insert(meetings).values(rows).onConflictDoNothing({ target: [meetings.seriesId, meetings.occurrenceKey] });
       return series;
     });
+    await removeMeetingStreamResources(removedIds, createStreamAssetDeleter());
+    return updatedSeries;
   }),
   cancelOccurrence: protectedProcedure.input(z.object({ id: z.string().min(1) })).mutation(async ({ ctx, input }) => {
     const [meeting] = await db.update(meetings).set({ status: "cancelled", occurrenceModified: true, updatedAt: new Date() }).where(and(eq(meetings.id, input.id), eq(meetings.userId, ctx.auth.user.id), eq(meetings.status, "upcoming"))).returning();

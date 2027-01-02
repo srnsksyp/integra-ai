@@ -312,6 +312,7 @@ npm run dev
 - **Transcript and Playback:** [Transcript and Recording Playback](docs/transcript-and-playback.md) — transcript retrieval, timestamp formatting, speaker filtering, and playback synchronization.
 - **Architecture Guide:** [Project Architecture and Module Layout](docs/architecture.md).
 - **Authentication Guide:** [Better Auth Authentication and Sessions](docs/authentication.md) — configuration, client flows, protected tRPC procedures, sessions, and local setup.
+- **Authorization Guide:** [Authorization and Isolation](docs/security-and-authentication.md) — session resolution, tRPC ownership rules, trust boundaries, and contributor review checklist.
 - **Live-agent details:** [Live AI Agent and OpenAI Realtime Architecture](CONTRIBUTING.md#live-ai-agent-and-openai-realtime-architecture).
 - **tRPC API Reference:** [tRPC API Reference](docs/trpc-api-reference.md).
 - **Outbound Webhooks:** [Outbound Webhook Subscriptions, Payloads, and Signature Verification](docs/outbound-webhooks.md) — subscription setup, lifecycle event payloads, delivery headers, HMAC-SHA256 verification, retries, and security.

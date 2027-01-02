@@ -63,7 +63,14 @@ import { withRegularStreamRole } from "./stream-user";
 import { generateJoinToken } from "./meeting-join-authorization";
 import { toTranscriptTRPCError } from "./transcript-trpc-error";
 import { inngest } from "@/inngest/client";
-import { canRetrySummary } from "../utils/summary-processing";
+import {
+  enforceDailyMeetingCreateLimit,
+  enforceMeetingSummaryRetryLimit,
+} from "@/lib/usage-limits";
+import {
+  canRetrySummary,
+  SUMMARY_FAILURE_MESSAGE,
+} from "../utils/summary-processing";
 import {
   computeSpeakerAnalytics,
   UNKNOWN_SPEAKER_ID,
@@ -474,6 +481,25 @@ export const meetingsRouter = createTRPCRouter({
 
       if (!claimedMeeting) {
         throw new TRPCError({ code: "CONFLICT", message: "Summary processing is already in progress" });
+      }
+
+      try {
+        await enforceMeetingSummaryRetryLimit(meeting.id);
+      } catch (error) {
+        await db
+          .update(meetings)
+          .set({
+            status: "cancelled",
+            summary: SUMMARY_FAILURE_MESSAGE,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(meetings.id, claimedMeeting.id),
+              eq(meetings.status, "processing")
+            )
+          );
+        throw error;
       }
 
       let inngestEventId: string | undefined;
@@ -1778,6 +1804,8 @@ export const meetingsRouter = createTRPCRouter({
           message: "Agent not found",
         });
       }
+
+      await enforceDailyMeetingCreateLimit(ctx.auth.user.id);
 
       const meetingId = nanoid();
       const call = streamVideo.video.call("default", meetingId);

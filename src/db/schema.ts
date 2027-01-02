@@ -3,11 +3,11 @@ import { sql } from "drizzle-orm";
 import {
   pgTable,
   text,
+  integer,
   timestamp,
   boolean,
   pgEnum,
   real,
-  integer,
   bigint,
   jsonb,
   index,
@@ -967,4 +967,16 @@ export const emailNotificationPreferences = pgTable(
   (table) => [
     uniqueIndex("email_notification_preferences_user_idx").on(table.userId),
   ]
+);
+
+export const usageLimits = pgTable(
+  "usage_limits",
+  {
+    scopeKey: text("scope_key").notNull(),
+    action: text("action").notNull(),
+    windowStart: timestamp("window_start", { withTimezone: true }).notNull(),
+    count: integer("count").notNull().default(0),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.scopeKey, table.action] })]
 );

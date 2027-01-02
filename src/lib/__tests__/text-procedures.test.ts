@@ -41,6 +41,10 @@ test("agent and meeting mutations write normalized text", async (t) => {
     "@/lib/stream-video": { streamVideo },
     "@/lib/avatar": { generateAvatarUri: () => "" },
     "@/lib/stream-chat": {},
+    "@/lib/usage-limits": {
+      enforceDailyMeetingCreateLimit: async () => {},
+      enforceMeetingSummaryRetryLimit: async () => {},
+    },
     "@/inngest/client": {},
     "@/inngest/functions": {},
   };

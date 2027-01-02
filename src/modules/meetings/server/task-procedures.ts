@@ -10,6 +10,7 @@ import {
   buildTaskWebhookIdempotencyKey,
   emitTaskWebhookEvent,
 } from "@/modules/webhooks/server/emit";
+import { enforceDailyTaskSuggestionLimit } from "@/lib/usage-limits";
 
 async function ownedMeeting(id: string, actor: string) {
   const [m] = await db.select({ id: meetings.id, summary: meetings.summary })
@@ -163,6 +164,7 @@ export const meetingTasksRouter = createTRPCRouter({
   suggestFromSummary: protectedProcedure.input(z.object({ meetingId: z.string() })).mutation(async ({ ctx, input }) => {
     const m = await ownedMeeting(input.meetingId, ctx.auth.user.id);
     if (!m.summary) throw new TRPCError({ code: "BAD_REQUEST", message: "No meeting summary." });
+    await enforceDailyTaskSuggestionLimit(ctx.auth.user.id);
     try { await extractMeetingTasks(m.id, m.summary); }
     catch { throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: "Extraction failed. Retry later." }); }
     return { ok: true };

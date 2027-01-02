@@ -61,7 +61,7 @@ const ChatUISession = ({
   const [initializationError, setInitializationError] = useState<string>();
   const tokenProvider = useCallback(async () => {
     try {
-      const token = await generateChatToken();
+      const token = await generateChatToken({ meetingId });
       if (!token) throw new Error("Chat token was empty");
       return token;
     } catch (error) {
@@ -69,7 +69,7 @@ const ChatUISession = ({
       setInitializationError("We couldn't connect to chat. Please try again.");
       throw error;
     }
-  }, [generateChatToken]);
+  }, [generateChatToken, meetingId]);
 
   const client = useCreateChatClient({
     apiKey: process.env.NEXT_PUBLIC_STREAM_CHAT_API_KEY!,
@@ -99,9 +99,8 @@ const ChatUISession = ({
     window.addEventListener("online", handleBrowserOnline);
     window.addEventListener("offline", handleBrowserOffline);
 
-    const channel = client.channel("messaging", meetingId, {
-      members: [userId],
-    });
+    // The server creates the channel and its membership with the token.
+    const channel = client.channel("messaging", meetingId);
 
     setChannel(channel);
 

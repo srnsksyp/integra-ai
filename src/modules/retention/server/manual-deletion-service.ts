@@ -1,5 +1,6 @@
 import { TRPCError } from "@trpc/server";
 
+import { isUniqueViolation } from "@/lib/db-errors";
 import { redactSignedUrlsInText } from "@/modules/meetings/server/media-access";
 
 import type { DeletionScope, RetentionPolicyConfig } from "../types";
@@ -61,15 +62,6 @@ export interface RequestManualDeletionInput {
   scheduledFor?: string;
   confirmPermanentDelete?: boolean;
   via?: "retention.requestDeletion" | "meetings.remove";
-}
-
-function isUniqueViolation(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    (error as { code?: unknown }).code === "23505"
-  );
 }
 
 export function sanitizeEnqueueError(error: unknown): string {

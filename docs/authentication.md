@@ -2,6 +2,8 @@
 
 This guide describes the authentication implementation currently in Integra.AI. It is based on the source files listed in the [project structure](./architecture.md), especially [`src/lib/auth.ts`](../src/lib/auth.ts), [`src/lib/oauth-providers.ts`](../src/lib/oauth-providers.ts), [`src/lib/auth-client.ts`](../src/lib/auth-client.ts), [`src/app/api/[...all]/route.ts`](../src/app/api/[...all]/route.ts), [`src/trpc/init.ts`](../src/trpc/init.ts), and [`src/db/schema.ts`](../src/db/schema.ts).
 
+Email and password accounts must verify their address before they can sign in, so production needs `RESEND_API_KEY` and `EMAIL_FROM`. A Google or GitHub identity is not attached to an existing account just because the email matches.
+
 ## Architecture overview
 
 Integra.AI uses Better Auth as the authentication service, Drizzle as its PostgreSQL adapter, and React helpers for browser-side calls:

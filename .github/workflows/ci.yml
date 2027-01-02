@@ -30,10 +30,8 @@ jobs:
         run: node --test .github/scripts/*.test.js
 
       # The README uses --legacy-peer-deps for React 19, so CI does the same.
-      # (npm ci is not used because package-lock.json is currently out of sync
-      # with package.json.)
       - name: Install dependencies
-        run: npm install --legacy-peer-deps --no-audit --no-fund
+        run: npm ci --legacy-peer-deps --no-audit --no-fund
 
       - name: TypeScript unit tests
         run: npm test
@@ -61,7 +59,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm install --legacy-peer-deps --no-audit --no-fund
+        run: npm ci --legacy-peer-deps --no-audit --no-fund
 
       - name: Run full unit test suite and automation tests
         run: |
@@ -116,7 +114,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm install --legacy-peer-deps --no-audit --no-fund
+        run: npm ci --legacy-peer-deps --no-audit --no-fund
 
       - name: Build
         id: build

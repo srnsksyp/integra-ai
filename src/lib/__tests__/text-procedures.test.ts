@@ -110,7 +110,7 @@ test("agent and meeting mutations write normalized text", async (t) => {
       await meetings[method]({ ...meeting, agenda });
       const writes = queries
         .slice(start)
-        .filter((q) => /^(insert|update)/.test(q.sql));
+        .filter((q) => /^(insert into|update) "meetings"/.test(q.sql));
       assert.equal(writes.length, 1);
       const { sql, params } = writes[0];
       assert.ok(params.includes("Team"));
@@ -119,6 +119,8 @@ test("agent and meeting mutations write normalized text", async (t) => {
         assert.equal(call.meetingName, "Team");
         assert.equal(call.id, call.meetingId);
         assert.ok(params.includes(call.id));
+        // Creating a meeting is one insert, under the same ID as its call.
+        assert.match(sql, /^insert into "meetings"/);
         assert.ok(params.includes(meeting.scheduledAt));
         assert.equal(params[2], agenda?.trim() || null);
       } else if (agenda === undefined) {

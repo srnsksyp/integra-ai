@@ -139,9 +139,7 @@ export const bulkDeleteMeetingsSchema = z.object({
       message: `Select at most ${MAX_BULK_MEETING_IDS} meetings per batch`,
     }),
   confirmPermanentDelete: z.literal(true, {
-    errorMap: () => ({
-      message: "Permanent meeting deletion requires explicit confirmation.",
-    }),
+    error: "Permanent meeting deletion requires explicit confirmation.",
   }),
   reason: z.string().trim().max(500).optional(),
 });

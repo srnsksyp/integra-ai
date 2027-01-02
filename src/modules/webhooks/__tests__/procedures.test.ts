@@ -404,6 +404,14 @@ function createTransactionalMockDb() {
   };
 }
 
+/** Drizzle wraps driver errors, so the original message is on the cause. */
+function isSimulatedFailure(error: unknown): boolean {
+  for (let current = error as Error | undefined; current; current = current.cause as Error | undefined) {
+    if (current.message === "Simulated database failure") return true;
+  }
+  return false;
+}
+
 describe("webhooks router atomicity, concurrency, and stale-lock retry", () => {
   it("rolls back createSubscription, serializes concurrent rotateSecret, and rolls back failed rotations/deletes", async (t) => {
     process.env.WEBHOOK_ENCRYPTION_KEY = "unit-test-procedures-encryption-key";
@@ -491,7 +499,7 @@ describe("webhooks router atomicity, concurrency, and stale-lock retry", () => {
         url: "https://webhooks.example.com/hook",
         events: ["meeting.completed"],
       }),
-      /Simulated database failure/
+      isSimulatedFailure
     );
     assert.equal(mockDb.getState().subscriptions.length, 0);
     assert.equal(mockDb.getState().secrets.length, 0);
@@ -535,7 +543,7 @@ describe("webhooks router atomicity, concurrency, and stale-lock retry", () => {
     );
     await assert.rejects(
       caller.rotateSecret({ id: subId }),
-      /Simulated database failure/
+      isSimulatedFailure
     );
     const activeAfterFailedRotate = mockDb
       .getState()
@@ -624,7 +632,7 @@ describe("webhooks router atomicity, concurrency, and stale-lock retry", () => {
     );
     await assert.rejects(
       caller.deleteSubscription({ id: subId }),
-      /Simulated database failure/
+      isSimulatedFailure
     );
     assert.equal(mockDb.getState().subscriptions[0].deletedAt, null);
     assert.equal(mockDb.getState().subscriptions[0].active, true);

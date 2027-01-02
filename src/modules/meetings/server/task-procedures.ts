@@ -21,7 +21,7 @@ export const meetingTasksRouter = createTRPCRouter({
   list: protectedProcedure.input(z.object({
     meetingId: z.string().optional(), status: taskStatus.optional(),
     priority: taskPriority.optional(), showCompleted: z.boolean().default(false),
-  }).default({})).query(async ({ ctx, input }) => {
+  }).prefault({})).query(async ({ ctx, input }) => {
     const actor = ctx.auth.user.id;
     const rows = await db.select({ task: meetingTasks, meetingName: meetings.name })
       .from(meetingTasks).innerJoin(meetings, eq(meetings.id, meetingTasks.meetingId))

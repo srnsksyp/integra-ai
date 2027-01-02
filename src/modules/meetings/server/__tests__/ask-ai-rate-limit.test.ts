@@ -49,7 +49,8 @@ test("each reservation binds the meeting, sender and notice delivery in one upse
 
 test("a database failure never grants a slot", async () => {
   const db = database(async () => { throw new Error("unavailable"); });
-  await assert.rejects(reserveAskAiReply(db, "meeting", "user", "event"), /unavailable/);
+  await assert.rejects(reserveAskAiReply(db, "meeting", "user", "event"), (error: Error) =>
+    /unavailable/.test(String((error.cause as Error | undefined)?.message ?? error.message)));
 });
 
 test("a failed twentieth reply retries as an answer even after the limit notice", async () => {

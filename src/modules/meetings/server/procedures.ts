@@ -33,6 +33,7 @@ import {
   riskAlertPreferences,
   user,
 } from "@/db/schema";
+import { isUniqueViolation } from "@/lib/db-errors";
 import { containsPattern } from "@/lib/like-pattern";
 import {
   createDrizzleManualDeletionDeps,
@@ -57,9 +58,17 @@ import {
 import { isValidIanaTimezone, nextOccurrenceInTimeZone, occurrenceKey, type Recurrence } from "../utils/recurrence";
 import { provisionMeeting, retireMeetingCall } from "./provision-meeting";
 import { bulkCancelMeetings, bulkDeleteMeetings } from "./bulk-actions";
+import { removeMeetingStreamResources } from "./stream-cleanup";
+import { createStreamAssetDeleter } from "@/modules/retention/server/stream-assets";
 import { streamChat } from "@/lib/stream-chat";
 import { fetchTranscriptText, parseTranscript, TranscriptError } from "./fetch-transcript";
 import { withRegularStreamRole } from "./stream-user";
+import {
+  CALL_TYPE,
+  ensureMeetingChannel,
+  meetingCallCid,
+  syncCallMembers,
+} from "./stream-access";
 import { generateJoinToken } from "./meeting-join-authorization";
 import { toTranscriptTRPCError } from "./transcript-trpc-error";
 import { inngest } from "@/inngest/client";
@@ -218,12 +227,6 @@ const meetingRiskSelection = {
   },
 };
 
-const isUniqueViolation = (error: unknown) =>
-  typeof error === "object" &&
-  error !== null &&
-  "code" in error &&
-  (error as { code?: unknown }).code === "23505";
-
 export const meetingsRouter = createTRPCRouter({
   createSeries: protectedProcedure
     .input(meetingsInsertSchema.extend({ timezone: z.string().min(1).max(100), recurrence: z.enum(["daily", "weekly", "biweekly", "monthly"]), recurrenceEndsAt: z.string().datetime({ offset: true }).nullable().optional() }))
@@ -262,13 +265,13 @@ export const meetingsRouter = createTRPCRouter({
     if (input.endsAt && new Date(input.endsAt) < cutoff) throw new TRPCError({ code: "BAD_REQUEST", message: "Series end must be after the edit cutoff" });
     const [existingSeries] = await db.select().from(meetingSeries).where(and(eq(meetingSeries.id, input.id), eq(meetingSeries.userId, ctx.auth.user.id), eq(meetingSeries.status, "active")));
     if (!existingSeries) throw new TRPCError({ code: "NOT_FOUND", message: "Active meeting series not found" });
-    const future = await db.select({ id: meetings.id }).from(meetings).where(and(eq(meetings.seriesId, input.id), eq(meetings.userId, ctx.auth.user.id), gte(meetings.scheduledAt, cutoff), eq(meetings.status, "upcoming"), eq(meetings.occurrenceModified, false), eq(meetings.streamProvisioned, true)));
-    for (const meeting of future) await retireMeetingCall(meeting.id);
-    return db.transaction(async (tx) => {
+    let removedIds: string[] = [];
+    const updatedSeries = await db.transaction(async (tx) => {
       const [current] = await tx.select().from(meetingSeries).where(and(eq(meetingSeries.id, input.id), eq(meetingSeries.userId, ctx.auth.user.id), eq(meetingSeries.status, "active")));
       if (!current) throw new TRPCError({ code: "NOT_FOUND", message: "Active meeting series not found" });
       const [series] = await tx.update(meetingSeries).set({ name: input.name ?? current.name, agenda: input.agenda === undefined ? current.agenda : input.agenda, recurrence: input.recurrence ?? current.recurrence, timezone: input.timezone ?? current.timezone, endsAt: input.endsAt === undefined ? current.endsAt : input.endsAt ? new Date(input.endsAt) : null, updatedAt: new Date() }).where(and(eq(meetingSeries.id, input.id), eq(meetingSeries.userId, ctx.auth.user.id))).returning();
-      await tx.delete(meetings).where(and(eq(meetings.seriesId, input.id), eq(meetings.userId, ctx.auth.user.id), gte(meetings.scheduledAt, cutoff), eq(meetings.status, "upcoming"), eq(meetings.occurrenceModified, false)));
+      const removed = await tx.delete(meetings).where(and(eq(meetings.seriesId, input.id), eq(meetings.userId, ctx.auth.user.id), gte(meetings.scheduledAt, cutoff), eq(meetings.status, "upcoming"), eq(meetings.occurrenceModified, false))).returning({ id: meetings.id });
+      removedIds = removed.map((row) => row.id);
       const end = series.endsAt && new Date(series.endsAt) < new Date(Date.now() + 30 * 86400000) ? new Date(series.endsAt) : new Date(Date.now() + 30 * 86400000);
       const rows = []; let cursor = new Date(series.startsAt);
       while (cursor < cutoff) cursor = nextOccurrenceInTimeZone(cursor, series.recurrence as Recurrence, series.timezone, series.recurrenceDay ?? undefined);
@@ -276,6 +279,8 @@ export const meetingsRouter = createTRPCRouter({
       if (rows.length) await tx.insert(meetings).values(rows).onConflictDoNothing({ target: [meetings.seriesId, meetings.occurrenceKey] });
       return series;
     });
+    await removeMeetingStreamResources(removedIds, createStreamAssetDeleter());
+    return updatedSeries;
   }),
   cancelOccurrence: protectedProcedure.input(z.object({ id: z.string().min(1) })).mutation(async ({ ctx, input }) => {
     const [meeting] = await db.update(meetings).set({ status: "cancelled", occurrenceModified: true, updatedAt: new Date() }).where(and(eq(meetings.id, input.id), eq(meetings.userId, ctx.auth.user.id), eq(meetings.status, "upcoming"))).returning();
@@ -480,7 +485,7 @@ export const meetingsRouter = createTRPCRouter({
       try {
         const sendResult = await inngest.send({
           name: "meetings/processing",
-          data: { meetingId: claimedMeeting.id, transcriptUrl: claimedMeeting.transcriptUrl },
+          data: { meetingId: claimedMeeting.id },
         });
         const ids = (sendResult as { ids?: unknown[] } | undefined)?.ids;
         if (Array.isArray(ids) && typeof ids[0] === "string") {
@@ -507,26 +512,42 @@ export const meetingsRouter = createTRPCRouter({
 
       return { status: "processing" as const };
     }),
-  generateChatToken: protectedProcedure.mutation(async ({ ctx }) => {
-    const now = Math.floor(Date.now() / 1000);
-    // Expires after one hour, so a leaked token does not work forever. The
-    // issued-at time is 60 seconds back to allow for small clock differences.
-    const token = streamChat.createToken(
-      ctx.auth.user.id,
-      now + 3600,
-      now - 60
-    );
-    await streamChat.upsertUser(
-      withRegularStreamRole({
-        id: ctx.auth.user.id,
-        name: ctx.auth.user.name,
-        image:
-          ctx.auth.user.image ??
-          generateAvatarUri({ seed: ctx.auth.user.name, variant: "initials" }),
-      })
-    );
-    return token;
-  }),
+  generateChatToken: protectedProcedure
+    .input(z.object({ meetingId: z.string().min(1) }))
+    .mutation(async ({ ctx, input }) => {
+      const [meeting] = await db
+        .select({ agentId: meetings.agentId })
+        .from(meetings)
+        .where(
+          and(
+            eq(meetings.id, input.meetingId),
+            eq(meetings.userId, ctx.auth.user.id)
+          )
+        );
+      if (!meeting) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Meeting not found" });
+      }
+
+      await streamChat.upsertUser(
+        withRegularStreamRole({
+          id: ctx.auth.user.id,
+          name: ctx.auth.user.name,
+          image:
+            ctx.auth.user.image ??
+            generateAvatarUri({ seed: ctx.auth.user.name, variant: "initials" }),
+        })
+      );
+      await ensureMeetingChannel(streamChat, input.meetingId, {
+        ownerId: ctx.auth.user.id,
+        agentId: meeting.agentId,
+      });
+
+      // Stream Chat tokens identify a user, not a channel: channel access
+      // comes from the membership set above. Expires after one hour; the
+      // issued-at time is 60 seconds back to allow for small clock differences.
+      const now = Math.floor(Date.now() / 1000);
+      return streamChat.createToken(ctx.auth.user.id, now + 3600, now - 60);
+    }),
   getTranscript: protectedProcedure
     .input(z.object({ id: z.string() }))
     .query(async ({ input, ctx }) => {
@@ -1444,13 +1465,14 @@ export const meetingsRouter = createTRPCRouter({
   }),
   generateToken: protectedProcedure
     .input(z.object({ id: z.string().min(1) }))
-    .mutation(async ({ ctx, input }) =>
-      generateJoinToken({
+    .mutation(async ({ ctx, input }) => {
+      let agentId: string | null = null;
+      return generateJoinToken({
         meetingId: input.id,
         userId: ctx.auth.user.id,
         findOwnedMeetingStatus: async (meetingId, userId) => {
           const [meeting] = await db
-            .select({ status: meetings.status })
+            .select({ status: meetings.status, agentId: meetings.agentId })
             .from(meetings)
             .where(
               and(
@@ -1458,9 +1480,21 @@ export const meetingsRouter = createTRPCRouter({
                 eq(meetings.userId, userId)
               )
             );
+          agentId = meeting?.agentId ?? null;
           return meeting ? z.nativeEnum(MeetingStatus).parse(meeting.status) : null;
         },
         upsertStreamUser: async () => {
+          const [agent] = agentId
+            ? await db
+                .select({ id: agents.id, name: agents.name })
+                .from(agents)
+                .where(
+                  and(
+                    eq(agents.id, agentId),
+                    eq(agents.userId, ctx.auth.user.id)
+                  )
+                )
+            : [];
           await streamVideo.upsertUsers([
             withRegularStreamRole({
               id: ctx.auth.user.id,
@@ -1469,18 +1503,36 @@ export const meetingsRouter = createTRPCRouter({
                 ctx.auth.user.image ??
                 generateAvatarUri({ seed: ctx.auth.user.name, variant: "initials" }),
             }),
+            ...(agent
+              ? [
+                  withRegularStreamRole({
+                    id: agent.id,
+                    name: agent.name,
+                    image: generateAvatarUri({
+                      seed: agent.name,
+                      variant: "botttsNeutral",
+                    }),
+                  }),
+                ]
+              : []),
           ]);
+          await syncCallMembers(
+            streamVideo.video.call(CALL_TYPE, input.id),
+            [ctx.auth.user.id, ...(agent ? [agent.id] : [])]
+          );
         },
         createToken: () => {
           const now = Math.floor(Date.now() / 1000);
-          return streamVideo.generateUserToken({
+          // Scoped to this one call.
+          return streamVideo.generateCallToken({
             user_id: ctx.auth.user.id,
+            call_cids: [meetingCallCid(input.id)],
             exp: now + 3600,
             iat: now - 60,
           });
         },
-      })
-    ),
+      });
+    }),
   cancel: protectedProcedure
     .input(z.object({ id: z.string() }))
     .mutation(async ({ ctx, input }) => {

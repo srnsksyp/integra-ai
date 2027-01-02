@@ -17,18 +17,19 @@ test("required baseline security headers and anti-clickjacking protections are p
   assert.equal(byKey.get("X-Content-Type-Options"), "nosniff");
   assert.equal(byKey.get("Referrer-Policy"), "strict-origin-when-cross-origin");
   assert.equal(byKey.get("X-Frame-Options"), "DENY");
-  assert.equal(byKey.get("Content-Security-Policy"), "frame-ancestors 'none'");
+  assert.equal(byKey.get("Strict-Transport-Security"), "max-age=31536000");
   assert.equal(
     byKey.get("Permissions-Policy"),
     "camera=(self), microphone=(self), display-capture=(self)"
   );
 });
 
-test("report-only CSP includes Stream, OpenAI, OAuth, and avatar hosts without breaking call/auth flows", () => {
-  const reportOnly = securityHeaders.find(
-    (h) => h.key === "Content-Security-Policy-Report-Only"
+test("the enforced CSP includes Stream, OpenAI, OAuth, and avatar hosts without breaking call/auth flows", () => {
+  const csp = securityHeaders.find(
+    (h) => h.key === "Content-Security-Policy"
   )?.value;
-  assert.ok(reportOnly, "Content-Security-Policy-Report-Only header must be set");
+  assert.ok(csp, "Content-Security-Policy header must be set");
+  assert.doesNotMatch(csp, /'unsafe-eval'/);
 
   for (const requiredToken of [
     "default-src 'self'",
@@ -39,14 +40,13 @@ test("report-only CSP includes Stream, OpenAI, OAuth, and avatar hosts without b
     "wss://*.stream-io-video.com",
     "https://api.openai.com",
     "wss://api.openai.com",
-    "https://lh3.googleusercontent.com",
-    "https://avatars.githubusercontent.com",
+    "img-src 'self' data: blob: https:",
     "https://accounts.google.com",
     "https://github.com",
   ]) {
     assert.ok(
-      reportOnly.includes(requiredToken),
-      `Report-only CSP missing ${requiredToken}`
+      csp.includes(requiredToken),
+      `CSP missing ${requiredToken}`
     );
   }
 });

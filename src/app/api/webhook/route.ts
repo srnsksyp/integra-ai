@@ -35,6 +35,10 @@ import { streamChat } from "@/lib/stream-chat";
 import { shouldEndCallAfterParticipantLeft } from "@/modules/call/server/participant-left";
 import { fetchTranscriptText, parseTranscript } from "@/modules/meetings/server/fetch-transcript";
 import {
+  CHAT_CHANNEL_TYPE,
+  meetingIdFromCallCid,
+} from "@/modules/meetings/server/stream-access";
+import {
   resolveEffectiveMediaPolicy,
   validateProviderAssetUrl,
 } from "@/modules/meetings/server/media-access";
@@ -42,6 +46,11 @@ import { buildMeetingAgentInstructions } from "@/modules/meetings/utils/build-me
 import { SUMMARY_FAILURE_MESSAGE } from "@/modules/meetings/utils/summary-processing";
 import { handleTranscriptReady } from "@/modules/meetings/server/transcript-ready";
 import { verifyWebhookApiKey } from "@/lib/webhook-auth";
+import {
+  streamConfigProblems,
+  streamCredentials,
+  webhookSources,
+} from "@/lib/stream-config";
 import { emitMeetingWebhookEvent } from "@/modules/webhooks/server/emit";
 
 const openaiClient = new OpenAI({ apiKey: process.env.OPENAI_API_KEY! });
@@ -98,9 +107,12 @@ async function loadTranscriptContext(transcriptUrl: string | null) {
   }
 }
 
-function verifySignatureWithSDK(body: string, signature: string): boolean {
-  return streamVideo.verifyWebhook(body, signature);
+for (const problem of streamConfigProblems(streamCredentials())) {
+  console.warn(`[stream] ${problem}`);
 }
+
+const keyMatches = (provided: string | null, expected?: string) =>
+  verifyWebhookApiKey(provided, expected).ok;
 
 const webhookStore = {
   async claim(eventId: string) {
@@ -126,17 +138,16 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const apiKeyCheck = verifyWebhookApiKey(apiKey, process.env.NEXT_PUBLIC_STREAM_VIDEO_API_KEY);
-  if (!apiKeyCheck.ok) {
-    return NextResponse.json(
-      { error: apiKeyCheck.error },
-      { status: 401 }
-    );
+  // The API key says which Stream app sent this, and so which secret signed it.
+  const source = webhookSources(apiKey, streamCredentials(), keyMatches);
+  if (!source.video && !source.chat) {
+    return NextResponse.json({ error: "Invalid API key" }, { status: 401 });
   }
 
   const body = await req.text();
 
-  if (!verifySignatureWithSDK(body, signature)) {
+  const verifier = source.video ? streamVideo : streamChat;
+  if (!verifier.verifyWebhook(body, signature)) {
     return NextResponse.json({ error: "Invalid signature" }, { status: 401 });
   }
 
@@ -153,6 +164,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Missing event type" }, { status: 400 });
   }
 
+  // With two Stream apps, each may only send its own kind of event.
+  if (payload.type.startsWith("call.") ? !source.video : !source.chat) {
+    return NextResponse.json({ status: "ignored" });
+  }
+
   const id = webhookEventId(req.headers.get("x-webhook-id"), payload);
   return processWebhookOnce(webhookStore, id, (runEffect) => handleEvent(payload, id, runEffect));
 }
@@ -162,7 +178,7 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
 
   if (eventType === "call.session_started") {
     const event = payload as CallSessionStartedEvent;
-    const meetingId = event.call.custom?.meetingId;
+    const meetingId = meetingIdFromCallCid(event.call_cid);
 
     if (!meetingId) {
       return NextResponse.json({ error: "Missing meetingId" }, { status: 400 });
@@ -254,7 +270,7 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
     }
   } else if (eventType === "call.session_participant_left") {
     const event = payload as CallSessionParticipantLeftEvent;
-    const meetingId = event.call_cid.split(":")[1];
+    const meetingId = meetingIdFromCallCid(event.call_cid);
 
     if (!meetingId) {
       return NextResponse.json({ error: "Missing meetingId" }, { status: 400 });
@@ -283,7 +299,7 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
     }
   } else if (eventType === "call.session_ended") {
     const event = payload as CallEndedEvent;
-    const meetingId = event.call.custom?.meetingId;
+    const meetingId = meetingIdFromCallCid(event.call_cid);
 
     if (!meetingId) {
       return NextResponse.json({ error: "Missing meetingId" }, { status: 400 });
@@ -307,7 +323,7 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
     }
   } else if (eventType === "call.transcription_ready") {
     const event = payload as CallTranscriptionReadyEvent;
-    const meetingId = event.call_cid?.split(":")[1]?.trim();
+    const meetingId = meetingIdFromCallCid(event.call_cid);
 
     if (!meetingId) {
       return NextResponse.json({ error: "Missing meetingId" }, { status: 400 });
@@ -415,14 +431,14 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
             );
         },
       },
-      async (dispatchedMeetingId, dispatchedTranscriptUrl) => {
+      // The URL is already stored on the meeting, so the event carries only its ID.
+      async (dispatchedMeetingId) => {
         await runEffect("summary", () =>
           inngest.send({
             id: eventId,
             name: "meetings/processing",
             data: {
               meetingId: dispatchedMeetingId,
-              transcriptUrl: dispatchedTranscriptUrl,
             },
           })
         );
@@ -456,7 +472,7 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
     }
   } else if (eventType === "call.recording_ready") {
     const event = payload as CallRecordingReadyEvent;
-    const meetingId = event.call_cid?.split(":")[1]?.trim();
+    const meetingId = meetingIdFromCallCid(event.call_cid);
 
     if (!meetingId) {
       return NextResponse.json({ error: "Missing meetingId" }, { status: 400 });
@@ -507,6 +523,10 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
     const channelId = event.channel_id;
     const text = event.message?.text;
 
+    if (event.channel_type !== CHAT_CHANNEL_TYPE) {
+      return NextResponse.json({ status: "ok" });
+    }
+
     if (!userId || !channelId || !event.message || !text) {
       return NextResponse.json(
         { error: "Missing required field" },
@@ -521,6 +541,11 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
 
     if (!existingMeeting) {
       return NextResponse.json({ error: "Meeting not found" }, { status: 404 });
+    }
+    // Only the meeting owner may ask about it. Check this before reading the
+    // transcript or chat history, or calling OpenAI.
+    if (userId !== existingMeeting.userId) {
+      return NextResponse.json({ status: "skipped", reason: "not_allowed" });
     }
     if (existingMeeting.redactedAt) {
       return NextResponse.json({
@@ -631,7 +656,11 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
       await channel.watch();
 
       const previousMessages = getAskAiHistory(
-        channel.state.messages,
+        channel.state.messages.filter(
+          (message) =>
+            message.user?.id === existingMeeting.userId ||
+            message.user?.id === existingAgent.id
+        ),
         event.message.id
       ).map<ChatCompletionMessageParam>((message) => ({
         role: message.user?.id === existingAgent.id ? "assistant" : "user",

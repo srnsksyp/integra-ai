@@ -53,6 +53,7 @@ Provision the same provider pair together. Do not mix credentials from different
 | `OPENAI_EXTRACTION_MODEL` | Optional | Server configuration | Override for structured meeting/task extraction. Defaults to `gpt-4o-mini`. |
 | `MEDIA_ACCESS_SIGNING_SECRET` | Conditional | Server secret | Dedicated HMAC secret for signed recording/transcript media URLs. Falls back to `BETTER_AUTH_SECRET` outside production. |
 | `WEBHOOK_ENCRYPTION_KEY` | Required in production | Server secret | Dedicated key used to encrypt outbound webhook subscription secrets. |
+| `STREAM_ASSET_HOSTS` | Optional | Server configuration | Extra domains (comma separated) the server may download transcripts and recordings from. Needed only with Stream external storage. |
 | `NGROK_DOMAIN` | Optional | Server configuration | Static ngrok hostname for `npm run dev:webhook`; use a hostname only, without protocol, port, or path. |
 | `RESEND_API_KEY` | Conditional for email delivery | Server secret | Resend API key. When unset, email delivery may use the local console/test provider. |
 | `EMAIL_FROM` | Conditional for email delivery | Server configuration | Verified sender address passed to Resend. Defaults to the application notifications address if left unset. |
@@ -63,7 +64,7 @@ Provision the same provider pair together. Do not mix credentials from different
 | `STREAM_API_KEY` | Unused | Not provisioned | Generic key retained in `env.example`; current source uses the Video- and Chat-specific variables. |
 | `STREAM_API_SECRET` | Unused | Not provisioned | Generic secret retained in `env.example`; current source uses the product-specific secrets. |
 
-The current source reads `DATABASE_URL`, the OAuth client pairs, the Stream pairs, OpenAI settings, media/webhook secrets, `NGROK_DOMAIN`, email settings, and `NEXT_PUBLIC_APP_URL` directly or through their application helpers. `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, and `INNGEST_SIGNING_KEY` are consumed by their framework SDKs. The generic `STREAM_API_*` entries are not used.
+The current source reads `DATABASE_URL`, the OAuth client pairs, the Stream pairs, OpenAI settings, media/webhook secrets, `STREAM_ASSET_HOSTS`, `NGROK_DOMAIN`, email settings, and `NEXT_PUBLIC_APP_URL` directly or through their application helpers. `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, and `INNGEST_SIGNING_KEY` are consumed by their framework SDKs. The generic `STREAM_API_*` entries are not used.
 
 ### Provider compatibility rules
 
@@ -308,3 +309,5 @@ npm run check:env
 The script compares `env.example`, direct `process.env` usage in application/test sources, and the variable names documented here. It reports intentionally unused template entries and fails when a source variable is missing from the template or guide without an explicit allowlist.
 
 Review provider callbacks and webhook endpoints after any origin or credential change. A successful build is not proof that external integrations work.
+
+Accounts created with email and password must verify their address, so production needs the email settings. Building with `CSP_REPORT_ONLY=1` switches the Content-Security-Policy to report-only while a breakage is investigated.

@@ -123,7 +123,7 @@ The application uses Drizzle's Neon HTTP driver in `src/db/index.ts`, and `drizz
 
 Create the `rate_limit` table before deploying the application with database-backed rate limiting. For SQL-based deployments, apply [0010_auth_rate_limit.sql](../drizzle/0010_auth_rate_limit.sql) after the earlier migrations. If `db:push` already created the table, skip that SQL file. Confirm the table has a unique `key` column and a bigint `last_request` column before routing traffic to the new version.
 
-Better Auth 1.2.8 reads the first IP in `X-Forwarded-For`. Verify that the trusted ingress replaces client-supplied values and that requests cannot reach the app directly. Check [Vercel’s forwarded header behavior](https://vercel.com/docs/headers/request-headers#x-forwarded-for) if another proxy sits in front of Vercel. In staging, confirm that two different client networks appear as distinct client IPs and that the sixth rapid sign-in attempt from one IP returns HTTP 429 without limiting the other.
+Better Auth reads the client IP in `X-Forwarded-For`. Verify that the trusted ingress replaces client-supplied values and that requests cannot reach the app directly. Check [Vercel’s forwarded header behavior](https://vercel.com/docs/headers/request-headers#x-forwarded-for) if another proxy sits in front of Vercel. In staging, confirm that two different client networks appear as distinct client IPs and that the sixth rapid sign-in attempt from one IP returns HTTP 429 without limiting the other.
 
 ## 5. Configure Better Auth and OAuth callbacks
 
@@ -179,7 +179,7 @@ The production webhook route is implemented in `src/app/api/webhook/route.ts`. I
 4. Confirm the Stream app's Video API key and secret match `NEXT_PUBLIC_STREAM_VIDEO_API_KEY` and `STREAM_VIDEO_SECRET_KEY` in Vercel.
 5. After deployment, use Stream's webhook delivery/log view to confirm requests reach the production route and receive successful responses.
 
-**Important implementation detail:** the current route uses `streamVideo.verifyWebhook(body, signature)` for every event, including `message.new`. It requires the `x-signature` and `x-api-key` headers, but only verifies the signature; it checks that the API-key header exists and does not compare its value against a separate environment variable. It does not use a separate Chat webhook signature verifier. Confirm that the webhook configuration and signatures are compatible with this implementation before relying on Chat webhook delivery in production. Do not assume that adding a Chat secret to Vercel changes the verifier.
+The route picks the verifier from the `x-api-key` header: the Video key uses the Video secret and the Chat key uses the Chat secret. When Video and Chat are separate Stream apps, `call.*` events are only accepted from Video and other events only from Chat. Inconsistent Video and Chat settings are logged as `[stream]` warnings.
 
 The route's handler branches are the source of truth for supported behavior. Other event types may receive an acknowledgement without triggering application work. Enable only the events needed by the application and verify each required event using a real test meeting.
 

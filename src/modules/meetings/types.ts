@@ -15,6 +15,8 @@ export type RiskAlertPreference =
   inferRouterOutputs<AppRouter>["meetings"]["getRiskAlertPreferences"];
 export type MeetingRiskAlert =
   inferRouterOutputs<AppRouter>["meetings"]["getRiskAlerts"][number];
+export type MeetingChapter =
+  inferRouterOutputs<AppRouter>["meetings"]["getChapters"][number];
 
 export enum MeetingStatus {
   Upcoming = "upcoming",

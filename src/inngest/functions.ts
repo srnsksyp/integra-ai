@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { hasCurrentTranscript, withCurrentTranscript } from "@/modules/retention/server/transcript-source";
 import { NonRetriableError, RetryAfterError } from "inngest";
 import { createAgent, openai, TextMessage } from "@inngest/agent-kit";
 
@@ -19,6 +20,7 @@ import { db } from "@/db";
 import {
   agents,
   emailNotificationPreferences,
+  meetingChapters,
   meetingDecisionItems,
   meetingRiskAlerts,
   meetingRisks,
@@ -71,6 +73,12 @@ import {
   persistPostMeetingRiskAlert,
   resolveRiskOwner,
 } from "@/modules/meetings/server/risk-detection";
+import {
+  buildChapterGeneratorPrompt,
+  CHAPTER_GENERATOR_INSTRUCTIONS,
+  computeMeetingDurationMs,
+  generateAndStoreChapters,
+} from "@/modules/meetings/server/chapters";
 import { validateSummary } from "@/modules/meetings/utils/validate-summary";
 
 const SUMMARY_TRANSCRIPT_TIMEOUT_MS = 30_000;
@@ -180,6 +188,8 @@ export const meetingsProcessing = inngest.createFunction(
           name: meetings.name,
           agenda: meetings.agenda,
           userId: meetings.userId,
+          startedAt: meetings.startedAt,
+          endedAt: meetings.endedAt,
         })
         .from(meetings)
         .where(eq(meetings.id, event.data.meetingId));
@@ -645,6 +655,91 @@ export const meetingsProcessing = inngest.createFunction(
         }
       });
     }
+
+    // Chapter generation runs after summary persistence and is fully isolated
+    // so AI or storage failures never roll back a completed summary or trigger
+    // duplicate top-level summarizer runs (issue #361).
+    await step.run("generate-chapters", async () => {
+      if (!meetingContext) {
+        return { stored: 0, skipped: true, failed: false };
+      }
+
+      const source = {
+        meetingId: event.data.meetingId,
+        userId: meetingContext.userId,
+        transcriptUrl: event.data.transcriptUrl,
+      };
+      if (!(await hasCurrentTranscript(db, source))) {
+        return { stored: 0, skipped: true, failed: false };
+      }
+
+      const durationMs = computeMeetingDurationMs(
+        meetingContext.startedAt,
+        meetingContext.endedAt
+      );
+
+      const chapterGenerator = createAgent({
+        name: "chapter-generator",
+        system: CHAPTER_GENERATOR_INSTRUCTIONS,
+        model: openai({
+          model: openaiModels.summary,
+          apiKey: process.env.OPENAI_API_KEY,
+        }),
+      });
+
+      return generateAndStoreChapters({
+        durationMs,
+        transcriptLength: promptTranscript.length,
+        extract: async () => {
+          const { output: chapterOutput } = await chapterGenerator.run(
+            buildChapterGeneratorPrompt({
+              durationMs: durationMs!,
+              transcript: promptTranscript,
+            })
+          );
+          const first = chapterOutput.find(
+            (item): item is TextMessage =>
+              item.type === "text" && typeof item.content === "string"
+          );
+          if (!first) {
+            throw new Error("Chapter generator returned no text response");
+          }
+          return first.content as string;
+        },
+        replaceChapters: async (chapters) => {
+          return withCurrentTranscript(db, source, async (tx) => {
+            await tx
+              .delete(meetingChapters)
+              .where(eq(meetingChapters.meetingId, event.data.meetingId));
+
+            if (chapters.length === 0) {
+              return 0;
+            }
+
+            const inserted = await tx
+              .insert(meetingChapters)
+              .values(
+                chapters.map((chapter) => ({
+                  meetingId: event.data.meetingId,
+                  title: chapter.title,
+                  summary: chapter.summary,
+                  startMs: chapter.startMs,
+                  endMs: chapter.endMs,
+                  orderIndex: chapter.orderIndex,
+                }))
+              )
+              .returning({ id: meetingChapters.id });
+
+            return inserted.length;
+          });
+        },
+        onError: () => {
+          console.error("Meeting chapter generation failed", {
+            meetingId: event.data.meetingId,
+          });
+        },
+      });
+    });
   }
 );
 

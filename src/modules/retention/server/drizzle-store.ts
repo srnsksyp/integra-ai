@@ -2,6 +2,7 @@ import { and, desc, eq, inArray, lt, ne, or, sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import {
+  meetingChapters,
   meetingDeletionAudit,
   meetingDeletionRequests,
   meetings,
@@ -247,22 +248,32 @@ export function createDrizzleDeletionStore(): RetentionDeletionStore {
       userId: string,
       patch: MeetingAssetRedactionPatch
     ) {
-      const updated = await db
-        .update(meetings)
-        .set({
-          ...patch,
-          updatedAt: new Date(),
-        })
-        .where(
-          and(
-            eq(meetings.id, meetingId),
-            eq(meetings.userId, userId),
-            eq(meetings.legalHold, false)
+      return db.transaction(async (tx) => {
+        const updated = await tx
+          .update(meetings)
+          .set({
+            ...patch,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(meetings.id, meetingId),
+              eq(meetings.userId, userId),
+              eq(meetings.legalHold, false)
+            )
           )
-        )
-        .returning({ id: meetings.id });
+          .returning({ id: meetings.id });
+        if (!updated.length) return false;
 
-      return updated.length > 0;
+        if (
+          patch.transcriptPurgedAt != null ||
+          patch.redactedAt != null ||
+          patch.transcriptUrl === null
+        ) {
+          await tx.delete(meetingChapters).where(eq(meetingChapters.meetingId, meetingId));
+        }
+        return true;
+      });
     },
 
     async deleteMeetingRow(meetingId: string, userId: string) {

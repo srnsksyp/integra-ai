@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import Markdown from "react-markdown";
 import { toast } from "sonner";
@@ -63,6 +63,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { MeetingGetOne } from "../../types";
 import { format } from "date-fns";
 import { formatDuration } from "@/lib/utils";
+import { findActiveChapterId } from "../../utils/chapter-navigation";
+import { hasVisibleTranscript } from "../../utils/visible-transcript";
 import { formatTalkDuration } from "../../utils/speaker-analytics";
 import { SummaryHeading } from "./summary-heading";
 import { Transcript } from "./transcript";
@@ -72,6 +74,10 @@ import {
   MediaAccessPanel,
   triggerSignedDownload,
 } from "./media-access-panel";
+import {
+  ChapterMarkerBar,
+  MeetingChaptersList,
+} from "./meeting-chapters";
 import { RiskPanel } from "./risk-panel";
 import { MeetingNotesPanel } from "./meeting-notes-panel";
 
@@ -135,6 +141,7 @@ export const CompletedState = ({ data }: Props) => {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [pendingSearchFocus, setPendingSearchFocus] = useState(false);
   const [currentTimeMs, setCurrentTimeMs] = useState<number | null>(null);
+  const [videoDurationMs, setVideoDurationMs] = useState<number | null>(null);
   const lastShortcutsOpenerRef = useRef<HTMLElement | null>(null);
   const [signedRecordingUrl, setSignedRecordingUrl] = useState<string | null>(
     null
@@ -256,6 +263,35 @@ export const CompletedState = ({ data }: Props) => {
     isTranscriptPolicyBlocked ||
     speakerAnalyticsQuery.error?.data?.code === "FORBIDDEN";
 
+  const showChapters = hasVisibleTranscript(data);
+  const chaptersQuery = useQuery({
+    ...trpc.meetings.getChapters.queryOptions({ meetingId: data.id }),
+    enabled: showChapters && !isTranscriptPolicyBlocked,
+  });
+
+  const chapters = useMemo(
+    () => showChapters && !isTranscriptPolicyBlocked && chaptersQuery.isSuccess
+      ? chaptersQuery.data
+      : [],
+    [showChapters, isTranscriptPolicyBlocked, chaptersQuery.isSuccess, chaptersQuery.data]
+  );
+  const isChaptersForbidden =
+    isTranscriptPolicyBlocked ||
+    chaptersQuery.error?.data?.code === "FORBIDDEN";
+  const activeChapterId = useMemo(
+    () => findActiveChapterId(chapters, currentTimeMs),
+    [chapters, currentTimeMs]
+  );
+  const timelineDurationMs =
+    videoDurationMs ??
+    (typeof data.duration === "number" &&
+    Number.isFinite(data.duration) &&
+    data.duration > 0
+      ? data.duration * 1000
+      : chapters.length > 0
+        ? chapters[chapters.length - 1].endMs
+        : null);
+
   const {
     mutate: mutateRecordingAccess,
     isPending: isLoadingRecordingAccess,
@@ -306,6 +342,7 @@ export const CompletedState = ({ data }: Props) => {
   useEffect(() => {
     setSignedRecordingUrl(null);
     setRecordingError(null);
+    setVideoDurationMs(null);
   }, [
     data.id,
     data.mediaPolicy?.policyVersion,
@@ -706,9 +743,19 @@ export const CompletedState = ({ data }: Props) => {
                   className="w-full rounded-lg"
                   controls
                   preload="metadata"
-                  onLoadedMetadata={(event) =>
-                    seekPendingTimestamp(event.currentTarget)
-                  }
+                  onLoadedMetadata={(event) => {
+                    const durationSec = event.currentTarget.duration;
+                    if (Number.isFinite(durationSec) && durationSec > 0) {
+                      setVideoDurationMs(durationSec * 1000);
+                    }
+                    seekPendingTimestamp(event.currentTarget);
+                  }}
+                  onDurationChange={(event) => {
+                    const durationSec = event.currentTarget.duration;
+                    if (Number.isFinite(durationSec) && durationSec > 0) {
+                      setVideoDurationMs(durationSec * 1000);
+                    }
+                  }}
                   onTimeUpdate={(event) =>
                     setCurrentTimeMs(event.currentTarget.currentTime * 1000)
                   }
@@ -717,6 +764,14 @@ export const CompletedState = ({ data }: Props) => {
                   }
                   onError={handleVideoError}
                 />
+                {!isChaptersForbidden && chapters.length > 0 && (
+                  <ChapterMarkerBar
+                    chapters={chapters}
+                    totalDurationMs={timelineDurationMs}
+                    activeChapterId={activeChapterId}
+                    onSelectChapter={handleTimestampClick}
+                  />
+                )}
               </>
             ) : (
               <p className="text-sm text-muted-foreground" role="status">
@@ -724,6 +779,23 @@ export const CompletedState = ({ data }: Props) => {
               </p>
             )}
           </div>
+
+          {showChapters && (
+            <div className="mt-4">
+              <MeetingChaptersList
+                chapters={chapters}
+                activeChapterId={activeChapterId}
+                isLoading={chaptersQuery.isPending && !isChaptersForbidden}
+                isError={chaptersQuery.isError && !isChaptersForbidden}
+                isPolicyRestricted={isChaptersForbidden}
+                isRevoked={Boolean(data.mediaPolicy?.revokedAt)}
+                isRetrying={chaptersQuery.isFetching}
+                errorMessage={chaptersQuery.error?.message}
+                onRetry={() => void chaptersQuery.refetch()}
+                onSelectChapter={handleTimestampClick}
+              />
+            </div>
+          )}
         </TabsContent>
 
         <TabsContent value="summary">

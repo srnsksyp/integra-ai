@@ -968,3 +968,38 @@ export const emailNotificationPreferences = pgTable(
     uniqueIndex("email_notification_preferences_user_idx").on(table.userId),
   ]
 );
+
+// AI-generated topic chapters for completed meetings (issue #361).
+// Timestamps are stored in milliseconds as bigint to support long recordings.
+export const meetingChapters = pgTable(
+  "meeting_chapters",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => nanoid()),
+    meetingId: text("meeting_id")
+      .notNull()
+      .references(() => meetings.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    summary: text("summary").notNull(),
+    startMs: bigint("start_ms", { mode: "number" }).notNull(),
+    endMs: bigint("end_ms", { mode: "number" }).notNull(),
+    orderIndex: integer("order_index").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("meeting_chapters_meeting_order_idx").on(
+      table.meetingId,
+      table.orderIndex
+    ),
+    check("meeting_chapters_start_non_negative", sql`${table.startMs} >= 0`),
+    check(
+      "meeting_chapters_end_gte_start",
+      sql`${table.endMs} >= ${table.startMs}`
+    ),
+    check(
+      "meeting_chapters_order_non_negative",
+      sql`${table.orderIndex} >= 0`
+    ),
+  ]
+);

@@ -1,15 +1,17 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import {
   ActivityIcon,
   ArrowUpRightIcon,
+  BarChart3Icon,
   BotIcon,
   CalendarClockIcon,
   CheckCircle2Icon,
   Clock3Icon,
+  LayoutDashboardIcon,
   PlusIcon,
   VideoIcon,
 } from "lucide-react";
@@ -42,6 +44,8 @@ import {
 } from "@/components/ui/chart";
 import { ErrorState } from "@/components/error-state";
 import { LoadingState } from "@/components/loading-state";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { AiUsageDashboard } from "@/modules/dashboard/ui/components/ai-usage-dashboard";
 import { NewMeetingDialog } from "@/modules/meetings/ui/components/new-meeting-dialog";
 import { MeetingScheduleDisplay } from "@/modules/meetings/ui/components/meeting-schedule-display";
 import { useTRPC } from "@/trpc/client";
@@ -86,11 +90,31 @@ const statusVariant = (status: string) => {
 
 export const HomeView = ({ userName }: HomeViewProps) => {
   const [newMeetingOpen, setNewMeetingOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<"overview" | "usage">("overview");
   const trpc = useTRPC();
   const { data } = useSuspenseQuery(
     trpc.dashboard.getOverview.queryOptions()
   );
   const { metrics } = data;
+
+  useEffect(() => {
+    const requestedTab = new URLSearchParams(window.location.search).get("tab");
+    if (requestedTab === "usage" || requestedTab === "overview") {
+      setActiveTab(requestedTab);
+    }
+  }, []);
+
+  const handleTabChange = (value: string) => {
+    if (value !== "overview" && value !== "usage") return;
+    setActiveTab(value);
+    const url = new URL(window.location.href);
+    if (value === "overview") {
+      url.searchParams.delete("tab");
+    } else {
+      url.searchParams.set("tab", value);
+    }
+    window.history.replaceState(null, "", url.toString());
+  };
 
   const stats = [
     { label: "Total meetings", value: metrics.totalMeetings, detail: "All your sessions", icon: VideoIcon },
@@ -127,6 +151,19 @@ export const HomeView = ({ userName }: HomeViewProps) => {
         </div>
       </section>
 
+      <Tabs value={activeTab} onValueChange={handleTabChange} className="space-y-6">
+        <TabsList>
+          <TabsTrigger value="overview">
+            <LayoutDashboardIcon className="mr-1.5 size-4" aria-hidden="true" />
+            Overview
+          </TabsTrigger>
+          <TabsTrigger value="usage">
+            <BarChart3Icon className="mr-1.5 size-4" aria-hidden="true" />
+            Usage &amp; Cost
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="overview" className="space-y-6">
       <section className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-5">
         {stats.map((stat) => {
           const Icon = stat.icon;
@@ -336,6 +373,12 @@ export const HomeView = ({ userName }: HomeViewProps) => {
           </CardContent>
         </Card>
       </section>
+        </TabsContent>
+
+        <TabsContent value="usage">
+          <AiUsageDashboard />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 };

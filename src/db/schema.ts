@@ -159,6 +159,7 @@ export const meetings = pgTable("meetings", {
   scheduledAt: timestamp("scheduled_at", { withTimezone: true }),
   startedAt: timestamp("started_at"),
   endedAt: timestamp("ended_at"),
+  aiProcessingElapsedMs: bigint("ai_processing_elapsed_ms", { mode: "number" }),
   transcriptUrl: text("transcript_url"),
   recordingUrl: text("recording_url"),
   summary: text("summary"),
@@ -966,5 +967,86 @@ export const emailNotificationPreferences = pgTable(
   },
   (table) => [
     uniqueIndex("email_notification_preferences_user_idx").on(table.userId),
+  ]
+);
+
+export const aiUsagePipeline = pgEnum("ai_usage_pipeline", [
+  "summary",
+  "tasks",
+  "risks",
+  "ask_ai",
+  "chapters",
+]);
+
+export const aiUsageStatus = pgEnum("ai_usage_status", [
+  "succeeded",
+  "failed",
+]);
+
+export type AiUsagePipelineValue = (typeof aiUsagePipeline.enumValues)[number];
+export type AiUsageStatusValue = (typeof aiUsageStatus.enumValues)[number];
+
+// Owner-scoped operational telemetry for AI pipeline runs (issue #364).
+// Stores only token, timing, model, status, and estimated micro-USD metadata;
+// never persists prompts, transcripts, responses, or credentials.
+export const aiUsageEvents = pgTable(
+  "ai_usage_events",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => nanoid()),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    meetingId: text("meeting_id").references(() => meetings.id, {
+      onDelete: "set null",
+    }),
+    pipeline: aiUsagePipeline("pipeline").notNull(),
+    model: text("model").notNull(),
+    promptTokens: integer("prompt_tokens"),
+    completionTokens: integer("completion_tokens"),
+    totalTokens: integer("total_tokens"),
+    latencyMs: integer("latency_ms").notNull(),
+    estimatedCostUsdMicros: bigint("estimated_cost_usd_micros", {
+      mode: "number",
+    }),
+    // Null means the operation's retry count could not be measured.
+    retryCount: integer("retry_count"),
+    status: aiUsageStatus("status").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("ai_usage_events_user_created_idx").on(
+      table.userId,
+      table.createdAt
+    ),
+    index("ai_usage_events_meeting_pipeline_idx").on(
+      table.meetingId,
+      table.pipeline
+    ),
+    check(
+      "ai_usage_events_prompt_tokens_non_negative",
+      sql`${table.promptTokens} IS NULL OR ${table.promptTokens} >= 0`
+    ),
+    check(
+      "ai_usage_events_completion_tokens_non_negative",
+      sql`${table.completionTokens} IS NULL OR ${table.completionTokens} >= 0`
+    ),
+    check(
+      "ai_usage_events_total_tokens_non_negative",
+      sql`${table.totalTokens} IS NULL OR ${table.totalTokens} >= 0`
+    ),
+    check(
+      "ai_usage_events_latency_non_negative",
+      sql`${table.latencyMs} >= 0`
+    ),
+    check(
+      "ai_usage_events_retry_count_non_negative",
+      sql`${table.retryCount} >= 0`
+    ),
+    check(
+      "ai_usage_events_cost_non_negative",
+      sql`${table.estimatedCostUsdMicros} IS NULL OR ${table.estimatedCostUsdMicros} >= 0`
+    ),
   ]
 );

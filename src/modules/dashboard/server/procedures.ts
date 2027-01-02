@@ -3,6 +3,14 @@ import { and, count, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { agents, meetings } from "@/db/schema";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
+import {
+  exportOwnerUsageCsv,
+  getOwnerUsageByMeeting,
+  getOwnerUsageSummary,
+  usageByMeetingInputSchema,
+  usageSummaryInputSchema,
+  usageCsvInputSchema,
+} from "./usage-telemetry";
 
 const ACTIVITY_DAYS = 14;
 
@@ -124,4 +132,16 @@ export const dashboardRouter = createTRPCRouter({
       recentMeetings,
     };
   }),
+
+  getUsageSummary: protectedProcedure
+    .input(usageSummaryInputSchema)
+    .query(({ ctx, input }) => getOwnerUsageSummary(ctx.auth.user.id, input)),
+
+  getUsageByMeeting: protectedProcedure
+    .input(usageByMeetingInputSchema)
+    .query(({ ctx, input }) => getOwnerUsageByMeeting(ctx.auth.user.id, input)),
+
+  exportUsageCsv: protectedProcedure
+    .input(usageCsvInputSchema)
+    .mutation(({ ctx, input }) => exportOwnerUsageCsv(ctx.auth.user.id, input)),
 });

@@ -1833,6 +1833,7 @@ export const meetingsRouter = createTRPCRouter({
               ),
               startedAt: sql`null::timestamp`.as("started_at"),
               endedAt: sql`null::timestamp`.as("ended_at"),
+              aiProcessingElapsedMs: sql`null::bigint`.as("ai_processing_elapsed_ms"),
               transcriptUrl: sql`null::text`.as("transcript_url"),
               recordingUrl: sql`null::text`.as("recording_url"),
               summary: sql`null::text`.as("summary"),

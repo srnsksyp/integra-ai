@@ -63,6 +63,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { MeetingGetOne } from "../../types";
 import { format } from "date-fns";
 import { formatDuration } from "@/lib/utils";
+import { hasVisibleTranscript } from "../../utils/visible-transcript";
 import { formatTalkDuration } from "../../utils/speaker-analytics";
 import { SummaryHeading } from "./summary-heading";
 import { Transcript } from "./transcript";
@@ -72,6 +73,7 @@ import {
   MediaAccessPanel,
   triggerSignedDownload,
 } from "./media-access-panel";
+import { EngagementTimeline } from "./engagement-timeline";
 import { RiskPanel } from "./risk-panel";
 import { MeetingNotesPanel } from "./meeting-notes-panel";
 
@@ -256,6 +258,16 @@ export const CompletedState = ({ data }: Props) => {
     isTranscriptPolicyBlocked ||
     speakerAnalyticsQuery.error?.data?.code === "FORBIDDEN";
 
+  const showEngagement = hasVisibleTranscript(data);
+  const engagementTimelineQuery = useQuery({
+    ...trpc.meetings.getEngagementTimeline.queryOptions({ meetingId: data.id }),
+    enabled: showEngagement && !isTranscriptPolicyBlocked,
+  });
+
+  const isEngagementForbidden =
+    isTranscriptPolicyBlocked ||
+    engagementTimelineQuery.error?.data?.code === "FORBIDDEN";
+
   const {
     mutate: mutateRecordingAccess,
     isPending: isLoadingRecordingAccess,
@@ -371,6 +383,21 @@ export const CompletedState = ({ data }: Props) => {
       toast.error("Unable to seek to this recording timestamp.");
     }
   }, []);
+
+  const handleEngagementSeek = (timestampMs: number) => {
+    if (data.hasRecording && !isRecordingPolicyBlocked) {
+      handleTimestampClick(timestampMs);
+      return;
+    }
+
+    if (!data.transcriptPurgedAt && !isTranscriptPolicyBlocked) {
+      setCurrentTimeMs(timestampMs);
+      setActiveTab("transcript");
+      return;
+    }
+
+    toast.error("Recording and transcript playback are unavailable for this meeting.");
+  };
 
   const handleTimestampClick = (timestampMs: number) => {
     if (!data.hasRecording) {
@@ -1028,6 +1055,21 @@ export const CompletedState = ({ data }: Props) => {
                 )}
               </CardContent>
             </Card>
+          )}
+
+          {showEngagement && (
+            <EngagementTimeline
+              segments={engagementTimelineQuery.isSuccess && !isEngagementForbidden ? engagementTimelineQuery.data : []}
+              isLoading={engagementTimelineQuery.isPending && !isEngagementForbidden}
+              isError={engagementTimelineQuery.isError && !isEngagementForbidden}
+              isPolicyRestricted={isEngagementForbidden}
+              isRevoked={Boolean(data.mediaPolicy?.revokedAt)}
+              isRetrying={engagementTimelineQuery.isFetching}
+              errorMessage={engagementTimelineQuery.error?.message}
+              canSeekRecording={Boolean(data.hasRecording && !isRecordingPolicyBlocked)}
+              onRetry={() => void engagementTimelineQuery.refetch()}
+              onSelectSegment={handleEngagementSeek}
+            />
           )}
         </TabsContent>
       </Tabs>

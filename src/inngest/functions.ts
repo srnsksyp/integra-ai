@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { hasCurrentTranscript, withCurrentTranscript } from "@/modules/retention/server/transcript-source";
 import { NonRetriableError, RetryAfterError } from "inngest";
 import { createAgent, openai, TextMessage } from "@inngest/agent-kit";
 
@@ -20,6 +21,7 @@ import {
   agents,
   emailNotificationPreferences,
   meetingDecisionItems,
+  meetingEngagementSegments,
   meetingRiskAlerts,
   meetingRisks,
   meetings,
@@ -71,6 +73,11 @@ import {
   persistPostMeetingRiskAlert,
   resolveRiskOwner,
 } from "@/modules/meetings/server/risk-detection";
+import {
+  analyzeAndStoreEngagementTimeline,
+  buildEngagementAnalysisPrompt,
+  ENGAGEMENT_ANALYSIS_INSTRUCTIONS,
+} from "@/modules/meetings/server/engagement-analysis";
 import { validateSummary } from "@/modules/meetings/utils/validate-summary";
 
 const SUMMARY_TRANSCRIPT_TIMEOUT_MS = 30_000;
@@ -180,6 +187,8 @@ export const meetingsProcessing = inngest.createFunction(
           name: meetings.name,
           agenda: meetings.agenda,
           userId: meetings.userId,
+          startedAt: meetings.startedAt,
+          endedAt: meetings.endedAt,
         })
         .from(meetings)
         .where(eq(meetings.id, event.data.meetingId));
@@ -645,6 +654,99 @@ export const meetingsProcessing = inngest.createFunction(
         }
       });
     }
+
+    // Conversation-level sentiment and engagement timeline runs after summary
+    // persistence and is strictly error-isolated so failures never affect the
+    // completed meeting summary or existing timeline segments (issue #363).
+    await step.run("generate-engagement-timeline", async () => {
+      if (!meetingContext) {
+        return { stored: 0, skipped: true, failed: false };
+      }
+
+      const source = {
+        meetingId: event.data.meetingId,
+        userId: meetingContext.userId,
+        transcriptUrl: event.data.transcriptUrl,
+      };
+      if (!(await hasCurrentTranscript(db, source))) {
+        return { stored: 0, skipped: true, failed: false };
+      }
+
+      const startedMs = meetingContext.startedAt
+        ? new Date(meetingContext.startedAt).getTime()
+        : Number.NaN;
+      const endedMs = meetingContext.endedAt
+        ? new Date(meetingContext.endedAt).getTime()
+        : Number.NaN;
+      const durationMs =
+        Number.isFinite(startedMs) &&
+        Number.isFinite(endedMs) &&
+        endedMs > startedMs
+          ? Math.trunc(endedMs - startedMs)
+          : null;
+
+      const engagementAnalyzer = createAgent({
+        name: "engagement-analyzer",
+        system: ENGAGEMENT_ANALYSIS_INSTRUCTIONS,
+        model: openai({
+          model: openaiModels.extraction,
+          apiKey: process.env.OPENAI_API_KEY,
+        }),
+      });
+
+      return analyzeAndStoreEngagementTimeline({
+        transcript: promptTranscript,
+        durationMs,
+        extract: async (windows) => {
+          const { output: engagementOutput } = await engagementAnalyzer.run(
+            buildEngagementAnalysisPrompt(windows)
+          );
+          const first = engagementOutput.find(
+            (item): item is TextMessage =>
+              item.type === "text" && typeof item.content === "string"
+          );
+          if (!first) {
+            throw new Error("Engagement analyzer returned no text response");
+          }
+          return first.content as string;
+        },
+        replaceSegments: async (segments) => {
+          return withCurrentTranscript(db, source, async (tx) => {
+            await tx
+              .delete(meetingEngagementSegments)
+              .where(
+                eq(meetingEngagementSegments.meetingId, event.data.meetingId)
+              );
+
+            if (segments.length === 0) {
+              return 0;
+            }
+
+            const inserted = await tx
+              .insert(meetingEngagementSegments)
+              .values(
+                segments.map((segment) => ({
+                  meetingId: event.data.meetingId,
+                  segmentIndex: segment.segmentIndex,
+                  startMs: segment.startMs,
+                  endMs: segment.endMs,
+                  sentiment: segment.sentiment,
+                  engagementScore: segment.engagementScore,
+                  topicLabel: segment.topicLabel,
+                }))
+              )
+              .returning({ id: meetingEngagementSegments.id });
+
+            return inserted.length;
+          });
+        },
+        onError: () => {
+          console.error("Meeting engagement timeline analysis failed", {
+            meetingId: event.data.meetingId,
+          });
+        },
+      });
+    });
   }
 );
 

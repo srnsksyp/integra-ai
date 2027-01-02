@@ -968,3 +968,53 @@ export const emailNotificationPreferences = pgTable(
     uniqueIndex("email_notification_preferences_user_idx").on(table.userId),
   ]
 );
+
+export const meetingEngagementSentiment = pgEnum(
+  "meeting_engagement_sentiment",
+  ["positive", "neutral", "tense", "question_heavy"]
+);
+
+export type MeetingEngagementSentimentValue =
+  (typeof meetingEngagementSentiment.enumValues)[number];
+
+// Transcript-derived conversation-level sentiment and engagement segments (issue #363).
+export const meetingEngagementSegments = pgTable(
+  "meeting_engagement_segments",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => nanoid()),
+    meetingId: text("meeting_id")
+      .notNull()
+      .references(() => meetings.id, { onDelete: "cascade" }),
+    segmentIndex: integer("segment_index").notNull(),
+    startMs: bigint("start_ms", { mode: "number" }).notNull(),
+    endMs: bigint("end_ms", { mode: "number" }).notNull(),
+    sentiment: meetingEngagementSentiment("sentiment").notNull(),
+    engagementScore: real("engagement_score").notNull(),
+    topicLabel: text("topic_label").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("meeting_engagement_segments_meeting_segment_idx").on(
+      table.meetingId,
+      table.segmentIndex
+    ),
+    check(
+      "meeting_engagement_segments_index_non_negative",
+      sql`${table.segmentIndex} >= 0`
+    ),
+    check(
+      "meeting_engagement_segments_start_non_negative",
+      sql`${table.startMs} >= 0`
+    ),
+    check(
+      "meeting_engagement_segments_end_gt_start",
+      sql`${table.endMs} > ${table.startMs}`
+    ),
+    check(
+      "meeting_engagement_segments_score_range",
+      sql`${table.engagementScore} >= 0 AND ${table.engagementScore} <= 1`
+    ),
+  ]
+);

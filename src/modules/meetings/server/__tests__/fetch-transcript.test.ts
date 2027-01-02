@@ -22,6 +22,8 @@ const LINE = JSON.stringify({
   stop_ts: 900,
 });
 const SIZE = Buffer.byteLength(LINE);
+/** These tests serve from this machine, which the real check refuses. */
+const local = () => true;
 
 let sentChunks = 0;
 let streamClosed = false;
@@ -79,14 +81,21 @@ describe("transcript download", () => {
     options: { timeoutMs?: number; maxBytes?: number } = {}
   ) =>
     assert.rejects(
-      fetchTranscriptText(base + path, { timeoutMs: 5_000, ...options }),
+      fetchTranscriptText(base + path, {
+        timeoutMs: 5_000,
+        isAllowedUrl: local,
+        ...options,
+      }),
       (error) => error instanceof TranscriptError && error.code === code
     );
 
   it("returns the full text, also when characters are split over chunks", async () => {
     for (const path of ["/ok", "/split"]) {
       assert.strictEqual(
-        await fetchTranscriptText(base + path, { timeoutMs: 5_000 }),
+        await fetchTranscriptText(base + path, {
+          timeoutMs: 5_000,
+          isAllowedUrl: local,
+        }),
         LINE
       );
     }
@@ -97,6 +106,7 @@ describe("transcript download", () => {
       assert.strictEqual(
         await fetchTranscriptText(base + path, {
           timeoutMs: 5_000,
+          isAllowedUrl: local,
           maxBytes: SIZE,
         }),
         LINE
@@ -125,9 +135,42 @@ describe("transcript download", () => {
     await rejectsWith("/missing", "HTTP");
     await rejectsWith("/empty", "EMPTY");
     await assert.rejects(
-      fetchTranscriptText("http://127.0.0.1:1/", { timeoutMs: 5_000 }),
+      fetchTranscriptText("http://127.0.0.1:1/", {
+        timeoutMs: 5_000,
+        isAllowedUrl: local,
+      }),
       (error) => error instanceof TranscriptError && error.code === "NETWORK"
     );
+  });
+});
+
+describe("transcript URL restrictions", () => {
+  it("only downloads from the media provider's domains", async (t) => {
+    const fetchMock = t.mock.method(globalThis, "fetch", async () => new Response(LINE));
+
+    for (const url of [
+      "http://127.0.0.1/",
+      "https://127.0.0.1/",
+      "https://169.254.169.254/latest/meta-data",
+      "https://[::1]/",
+      "https://internal.example.com/file",
+      "https://stream-io-cdn.com.example.com/file",
+      "https://user:pass@ohio.stream-io-cdn.com/file",
+      "https://ohio.stream-io-cdn.com:8443/file",
+      "http://ohio.stream-io-cdn.com/file",
+      "file:///etc/passwd",
+    ]) {
+      await assert.rejects(
+        fetchTranscriptText(url, { timeoutMs: 100 }),
+        (error) => error instanceof TranscriptError && error.code === "BLOCKED_URL",
+        url
+      );
+    }
+    assert.strictEqual(fetchMock.mock.callCount(), 0);
+
+    await fetchTranscriptText("https://ohio.stream-io-cdn.com/file", { timeoutMs: 100 });
+    assert.strictEqual(fetchMock.mock.callCount(), 1);
+    assert.strictEqual((fetchMock.mock.calls[0].arguments as unknown[] as [string, RequestInit])[1].redirect, "error");
   });
 });
 

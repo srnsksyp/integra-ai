@@ -11,6 +11,7 @@ import {
   extractRequestContext,
   refreshStreamProviderUrl,
 } from "@/modules/meetings/server/media-access-service";
+import { isAllowedAssetUrl } from "@/modules/meetings/server/provider-hosts";
 
 const NO_STORE_HEADERS = {
   "Cache-Control": "private, no-store, no-cache, must-revalidate",
@@ -62,6 +63,10 @@ async function fetchUpstreamMedia(
   rangeHeader: string | null,
   signal: AbortSignal
 ) {
+  if (!isAllowedAssetUrl(url)) {
+    throw new Error("Media URL is not allowed");
+  }
+
   const headers = new Headers();
   if (rangeHeader) {
     headers.set("Range", rangeHeader);

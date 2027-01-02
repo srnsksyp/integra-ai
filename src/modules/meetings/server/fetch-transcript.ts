@@ -1,5 +1,7 @@
 import type { StreamTranscriptItem } from "@/modules/meetings/types";
 
+import { isAllowedAssetUrl } from "./provider-hosts";
+
 /**
  * Largest transcript we download. A typical line is about 200 bytes, so this
  * covers many hours of speech. It also stays below the 4 MB limit Inngest puts
@@ -13,7 +15,8 @@ export type TranscriptErrorCode =
   | "HTTP"
   | "TOO_LARGE"
   | "EMPTY"
-  | "MALFORMED";
+  | "MALFORMED"
+  | "BLOCKED_URL";
 
 export class TranscriptError extends Error {
   constructor(
@@ -27,7 +30,7 @@ export class TranscriptError extends Error {
 
   /** Downloading the same file again cannot fix its size or its content. */
   get retryable() {
-    return this.code !== "TOO_LARGE" && this.code !== "MALFORMED";
+    return !["TOO_LARGE", "MALFORMED", "BLOCKED_URL"].includes(this.code);
   }
 }
 
@@ -35,6 +38,8 @@ interface FetchTranscriptOptions {
   /** Covers the whole download, not only the response headers. */
   timeoutMs: number;
   maxBytes?: number;
+  /** Replaced only by tests that serve files locally. */
+  isAllowedUrl?: (url: string) => boolean;
 }
 
 /**
@@ -44,11 +49,21 @@ interface FetchTranscriptOptions {
  */
 export async function fetchTranscriptText(
   url: string,
-  { timeoutMs, maxBytes = MAX_TRANSCRIPT_BYTES }: FetchTranscriptOptions
+  {
+    timeoutMs,
+    maxBytes = MAX_TRANSCRIPT_BYTES,
+    isAllowedUrl = isAllowedAssetUrl,
+  }: FetchTranscriptOptions
 ): Promise<string> {
+  if (!isAllowedUrl(url)) {
+    throw new TranscriptError("BLOCKED_URL", "Transcript URL is not allowed");
+  }
+
   try {
     const response = await fetch(url, {
       signal: AbortSignal.timeout(timeoutMs),
+      // A redirect could leave the allowed domains.
+      redirect: "error",
     });
 
     if (!response.ok) {

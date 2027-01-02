@@ -214,10 +214,10 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
       .returning({ id: meetings.id });
 
     if (!activated) return NextResponse.json({ status: "ok" });
-
+    let realtimeClient: Awaited<ReturnType<typeof streamVideo.video.connectOpenAi>> | undefined;
     try {
       const call = streamVideo.video.call("default", meetingId);
-      const realtimeClient = await streamVideo.video.connectOpenAi({
+        realtimeClient = await streamVideo.video.connectOpenAi({
         call,
         openAiApiKey: process.env.OPENAI_API_KEY!,
         agentUserId: existingAgent.id,
@@ -242,6 +242,11 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
         idempotencyKey: `meeting.started:${existingMeeting.id}:${eventId}`,
       });
     } catch (error) {
+        try {
+  realtimeClient?.disconnect();
+} catch (disconnectError) {
+  console.error("Failed to disconnect realtime client", disconnectError);
+}
       // Restore eligibility for a retry unless the meeting has already moved on.
       await db.update(meetings)
         .set({ status: existingMeeting.status, startedAt: existingMeeting.startedAt })

@@ -110,7 +110,7 @@ test("agent and meeting mutations write normalized text", async (t) => {
       await meetings[method]({ ...meeting, agenda });
       const writes = queries
         .slice(start)
-        .filter((q) => /^(insert|update)/.test(q.sql));
+        .filter((q) => /^(insert into|update) "meetings"/.test(q.sql));
       assert.equal(writes.length, 1);
       const { sql, params } = writes[0];
       assert.ok(params.includes("Team"));

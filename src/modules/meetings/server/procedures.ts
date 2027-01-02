@@ -33,6 +33,7 @@ import {
   riskAlertPreferences,
   user,
 } from "@/db/schema";
+import { isUniqueViolation } from "@/lib/db-errors";
 import { containsPattern } from "@/lib/like-pattern";
 import {
   createDrizzleManualDeletionDeps,
@@ -217,12 +218,6 @@ const meetingRiskSelection = {
     image: user.image,
   },
 };
-
-const isUniqueViolation = (error: unknown) =>
-  typeof error === "object" &&
-  error !== null &&
-  "code" in error &&
-  (error as { code?: unknown }).code === "23505";
 
 export const meetingsRouter = createTRPCRouter({
   createSeries: protectedProcedure

@@ -6,7 +6,7 @@ import { useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { FaGithub, FaGoogle } from "react-icons/fa";
 import { OctagonAlertIcon } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 
 import { Input } from "@/components/ui/input";
@@ -37,7 +37,12 @@ interface SignInViewProps {
 
 export const SignInView = ({ availableProviders }: SignInViewProps) => {
   const router = useRouter();
-  const [error, setError] = useState<string | null>(null);
+  const searchParams = useSearchParams();
+  const [error, setError] = useState<string | null>(
+    searchParams.get("error") === "account_not_linked"
+      ? "An account with this email already exists. Sign in the way you first signed up."
+      : null
+  );
   const [pending, setPending] = useState(false);
 
   const form = useForm<z.infer<typeof formSchema>>({
@@ -64,7 +69,11 @@ export const SignInView = ({ availableProviders }: SignInViewProps) => {
           router.push("/");
         },
         onError: ({ error }) => {
-          setError(error.message);
+          setError(
+            error.code === "EMAIL_NOT_VERIFIED"
+              ? "Verify your email first. We've sent you a new link."
+              : error.message
+          );
           setPending(false);
         },
       }
@@ -77,7 +86,8 @@ export const SignInView = ({ availableProviders }: SignInViewProps) => {
     authClient.signIn.social(
       {
         provider: provider,
-        callbackURL: "/"
+        callbackURL: "/",
+        errorCallbackURL: "/sign-in"
       },
       {
         onSuccess: () => {

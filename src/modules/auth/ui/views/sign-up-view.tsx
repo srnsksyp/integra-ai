@@ -5,7 +5,6 @@ import { z } from "zod";
 import { useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { FaGithub, FaGoogle } from "react-icons/fa";
-import { useRouter } from "next/navigation";
 import { OctagonAlertIcon } from "lucide-react";
 import Link from "next/link";
 
@@ -48,9 +47,9 @@ interface SignUpViewProps {
 }
 
 export const SignUpView = ({ availableProviders }: SignUpViewProps) => {
-  const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [verificationSent, setVerificationSent] = useState(false);
 
   const form = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
@@ -76,7 +75,8 @@ export const SignUpView = ({ availableProviders }: SignUpViewProps) => {
       {
         onSuccess: () => {
           setPending(false);
-          router.push("/");
+          // No session exists until the email address is verified.
+          setVerificationSent(true);
         },
         onError: ({ error }) => {
           setError(error.message);
@@ -93,6 +93,7 @@ export const SignUpView = ({ availableProviders }: SignUpViewProps) => {
       {
         provider: provider,
         callbackURL: "/",
+        errorCallbackURL: "/sign-in",
       },
       {
         onSuccess: () => {
@@ -179,6 +180,14 @@ export const SignUpView = ({ availableProviders }: SignUpViewProps) => {
                     )}
                   />
                 </div>
+                {verificationSent && (
+                  <Alert>
+                    <AlertTitle>
+                      Check your email and open the verification link, then sign
+                      in.
+                    </AlertTitle>
+                  </Alert>
+                )}
                 {!!error && (
                   <Alert className="bg-destructive/10 border-none">
                     <OctagonAlertIcon className="h-4 w-4 !text-destructive" />

@@ -419,14 +419,14 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
             );
         },
       },
-      async (dispatchedMeetingId, dispatchedTranscriptUrl) => {
+      // The URL is already stored on the meeting, so the event carries only its ID.
+      async (dispatchedMeetingId) => {
         await runEffect("summary", () =>
           inngest.send({
             id: eventId,
             name: "meetings/processing",
             data: {
               meetingId: dispatchedMeetingId,
-              transcriptUrl: dispatchedTranscriptUrl,
             },
           })
         );

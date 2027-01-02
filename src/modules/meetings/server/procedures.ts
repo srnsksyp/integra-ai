@@ -485,7 +485,7 @@ export const meetingsRouter = createTRPCRouter({
       try {
         const sendResult = await inngest.send({
           name: "meetings/processing",
-          data: { meetingId: claimedMeeting.id, transcriptUrl: claimedMeeting.transcriptUrl },
+          data: { meetingId: claimedMeeting.id },
         });
         const ids = (sendResult as { ids?: unknown[] } | undefined)?.ids;
         if (Array.isArray(ids) && typeof ids[0] === "string") {

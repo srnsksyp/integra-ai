@@ -61,6 +61,7 @@ import { bulkCancelMeetings, bulkDeleteMeetings } from "./bulk-actions";
 import { streamChat } from "@/lib/stream-chat";
 import { fetchTranscriptText, parseTranscript, TranscriptError } from "./fetch-transcript";
 import { withRegularStreamRole } from "./stream-user";
+import { CALL_TYPE, meetingCallCid, syncCallMembers } from "./stream-access";
 import { generateJoinToken } from "./meeting-join-authorization";
 import { toTranscriptTRPCError } from "./transcript-trpc-error";
 import { inngest } from "@/inngest/client";
@@ -1439,13 +1440,14 @@ export const meetingsRouter = createTRPCRouter({
   }),
   generateToken: protectedProcedure
     .input(z.object({ id: z.string().min(1) }))
-    .mutation(async ({ ctx, input }) =>
-      generateJoinToken({
+    .mutation(async ({ ctx, input }) => {
+      let agentId: string | null = null;
+      return generateJoinToken({
         meetingId: input.id,
         userId: ctx.auth.user.id,
         findOwnedMeetingStatus: async (meetingId, userId) => {
           const [meeting] = await db
-            .select({ status: meetings.status })
+            .select({ status: meetings.status, agentId: meetings.agentId })
             .from(meetings)
             .where(
               and(
@@ -1453,9 +1455,21 @@ export const meetingsRouter = createTRPCRouter({
                 eq(meetings.userId, userId)
               )
             );
+          agentId = meeting?.agentId ?? null;
           return meeting ? z.nativeEnum(MeetingStatus).parse(meeting.status) : null;
         },
         upsertStreamUser: async () => {
+          const [agent] = agentId
+            ? await db
+                .select({ id: agents.id, name: agents.name })
+                .from(agents)
+                .where(
+                  and(
+                    eq(agents.id, agentId),
+                    eq(agents.userId, ctx.auth.user.id)
+                  )
+                )
+            : [];
           await streamVideo.upsertUsers([
             withRegularStreamRole({
               id: ctx.auth.user.id,
@@ -1464,18 +1478,36 @@ export const meetingsRouter = createTRPCRouter({
                 ctx.auth.user.image ??
                 generateAvatarUri({ seed: ctx.auth.user.name, variant: "initials" }),
             }),
+            ...(agent
+              ? [
+                  withRegularStreamRole({
+                    id: agent.id,
+                    name: agent.name,
+                    image: generateAvatarUri({
+                      seed: agent.name,
+                      variant: "botttsNeutral",
+                    }),
+                  }),
+                ]
+              : []),
           ]);
+          await syncCallMembers(
+            streamVideo.video.call(CALL_TYPE, input.id),
+            [ctx.auth.user.id, ...(agent ? [agent.id] : [])]
+          );
         },
         createToken: () => {
           const now = Math.floor(Date.now() / 1000);
-          return streamVideo.generateUserToken({
+          // Scoped to this one call.
+          return streamVideo.generateCallToken({
             user_id: ctx.auth.user.id,
+            call_cids: [meetingCallCid(input.id)],
             exp: now + 3600,
             iat: now - 60,
           });
         },
-      })
-    ),
+      });
+    }),
   cancel: protectedProcedure
     .input(z.object({ id: z.string() }))
     .mutation(async ({ ctx, input }) => {

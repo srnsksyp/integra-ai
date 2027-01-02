@@ -26,6 +26,7 @@ import {
 } from "@/modules/meetings/server/ask-ai-rate-limit";
 import { applyRetentionGuardedMediaWebhook } from "@/modules/retention/server/webhook-guard";
 import { processWebhookOnce, type RunEffect, webhookEventId } from "@/modules/meetings/server/webhook-events";
+import { env } from "@/lib/env";
 import { openaiModels } from "@/lib/openai-models";
 import { streamVideo } from "@/lib/stream-video";
 import { inngest } from "@/inngest/client";
@@ -44,7 +45,7 @@ import { handleTranscriptReady } from "@/modules/meetings/server/transcript-read
 import { verifyWebhookApiKey } from "@/lib/webhook-auth";
 import { emitMeetingWebhookEvent } from "@/modules/webhooks/server/emit";
 
-const openaiClient = new OpenAI({ apiKey: process.env.OPENAI_API_KEY! });
+const openaiClient = new OpenAI({ apiKey: env.OPENAI_API_KEY });
 // Keep transcript evidence conservative; roughly 3,000 tokens at typical English density.
 const MAX_TRANSCRIPT_CONTEXT_CHARS = 12_000;
 const TRANSCRIPT_REQUEST_TIMEOUT_MS = 8_000;
@@ -126,7 +127,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const apiKeyCheck = verifyWebhookApiKey(apiKey, process.env.NEXT_PUBLIC_STREAM_VIDEO_API_KEY);
+  const apiKeyCheck = verifyWebhookApiKey(apiKey, env.NEXT_PUBLIC_STREAM_VIDEO_API_KEY);
   if (!apiKeyCheck.ok) {
     return NextResponse.json(
       { error: apiKeyCheck.error },
@@ -219,7 +220,7 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
       const call = streamVideo.video.call("default", meetingId);
       const realtimeClient = await streamVideo.video.connectOpenAi({
         call,
-        openAiApiKey: process.env.OPENAI_API_KEY!,
+        openAiApiKey: env.OPENAI_API_KEY,
         agentUserId: existingAgent.id,
       });
 

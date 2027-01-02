@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import OpenAI from "openai";
 import { openaiModels } from "@/lib/openai-models";
 import { db } from "@/db";
+import { env } from "@/lib/env";
 import { meetings, meetingTaskSuggestions } from "@/db/schema";
 import { sourceKey, parseExtractedTasks, summaryHash } from "./task-logic";
 
@@ -15,7 +16,7 @@ export async function extractMeetingTasks(meetingId: string, expectedSummary: st
   if (!meeting || meeting.status !== "completed" || !meeting.summary ||
       meeting.summary !== expectedSummary) return 0;
 
-  const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, timeout: 20000, maxRetries: 0 });
+  const client = new OpenAI({ apiKey: env.OPENAI_API_KEY, timeout: 20000, maxRetries: 0 });
   const result = await client.chat.completions.create({
     model: openaiModels.extraction, max_completion_tokens: 850,
     response_format: { type: "json_object" },

@@ -31,6 +31,7 @@ import {
 import { nextOccurrenceInTimeZone, occurrenceKey, type Recurrence } from "@/modules/meetings/utils/recurrence";
 import { provisionMeeting } from "@/modules/meetings/server/provision-meeting";
 import { inngest } from "@/inngest/client";
+import { env } from "@/lib/env";
 import { toSummaryStepError } from "@/inngest/summary-step-error";
 import { getEmailNotificationPreferencesForUser } from "@/modules/notifications/server/procedures";
 import {
@@ -212,7 +213,7 @@ export const meetingsProcessing = inngest.createFunction(
         promptMeetingName,
         promptMeetingAgenda
       ),
-      model: openai({ model: openaiModels.summary, apiKey: process.env.OPENAI_API_KEY }),
+      model: openai({ model: openaiModels.summary, apiKey: env.OPENAI_API_KEY }),
     });
 
     const { output } = await summarizer.run(
@@ -299,7 +300,7 @@ export const meetingsProcessing = inngest.createFunction(
       const extractor = createAgent({
         name: "decision-extractor",
         system: decisionExtractorInstructions,
-        model: openai({ model: openaiModels.decision, apiKey: process.env.OPENAI_API_KEY }),
+        model: openai({ model: openaiModels.decision, apiKey: env.OPENAI_API_KEY }),
       });
 
       return extractAndStoreDecisionItems({
@@ -380,7 +381,7 @@ export const meetingsProcessing = inngest.createFunction(
       const riskExtractor = createAgent({
         name: "risk-extractor",
         system: riskExtractorInstructions,
-        model: openai({ model: "gpt-4o", apiKey: process.env.OPENAI_API_KEY }),
+        model: openai({ model: "gpt-4o", apiKey: env.OPENAI_API_KEY }),
       });
 
       return extractAndStoreRisks({

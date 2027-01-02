@@ -1,6 +1,7 @@
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { db } from "@/db";
+import { env } from "@/lib/env";
 
 import * as schema from "@/db/schema";
 import { getOAuthProviderConfiguration } from "@/lib/oauth-providers";
@@ -12,6 +13,7 @@ for (const warning of oauthConfiguration.warnings) {
 }
 
 export const auth = betterAuth({
+  secret: env.BETTER_AUTH_SECRET,
   ...(oauthConfiguration.availableProviders.length > 0
     ? { socialProviders: oauthConfiguration.socialProviders }
     : {}),

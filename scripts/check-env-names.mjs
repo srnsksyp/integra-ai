@@ -54,6 +54,7 @@ const sourceOnlyAllowlist = new Set([
   "COMMUNITY_INVITE_URL",
   "NODE_ENV",
   "TEST_DATABASE_URL",
+  "SHARE_TEST_ORIGIN",
 ]);
 
 const errors = [];

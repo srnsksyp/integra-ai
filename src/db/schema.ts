@@ -968,3 +968,43 @@ export const emailNotificationPreferences = pgTable(
     uniqueIndex("email_notification_preferences_user_idx").on(table.userId),
   ]
 );
+
+// Revocable external read-only share links for completed meeting summaries (issue #362).
+// Only SHA-256 `tokenHash` and salted scrypt `passcodeHash` are persisted; plaintext
+// secrets are never stored at rest.
+export const meetingShareLinks = pgTable(
+  "meeting_share_links",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => nanoid()),
+    meetingId: text("meeting_id")
+      .notNull()
+      .references(() => meetings.id, { onDelete: "cascade" }),
+    createdByUserId: text("created_by_user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull(),
+    label: text("label").notNull(),
+    includeDecisions: boolean("include_decisions").notNull().default(false),
+    includeTasks: boolean("include_tasks").notNull().default(false),
+    passcodeHash: text("passcode_hash"),
+    expiresAt: timestamp("expires_at"),
+    revokedAt: timestamp("revoked_at"),
+    viewCount: integer("view_count").notNull().default(0),
+    lastViewedAt: timestamp("last_viewed_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("meeting_share_links_token_hash_idx").on(table.tokenHash),
+    index("meeting_share_links_meeting_owner_created_idx").on(
+      table.meetingId,
+      table.createdByUserId,
+      table.createdAt
+    ),
+    check(
+      "meeting_share_links_view_count_non_negative",
+      sql`${table.viewCount} >= 0`
+    ),
+  ]
+);

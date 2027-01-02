@@ -6,7 +6,7 @@ import nextConfig, { securityHeaders } from "../../../next.config";
 test("next.config.ts applies security headers to every route", async () => {
   assert.equal(typeof nextConfig.headers, "function");
   const rules = await nextConfig.headers!();
-  assert.equal(rules.length, 1);
+  assert.deepEqual(rules.map(rule => rule.source), ["/:path*", "/share/:path*", "/api/share/:path*"]);
   assert.equal(rules[0].source, "/:path*");
   assert.deepEqual(rules[0].headers, securityHeaders);
 });

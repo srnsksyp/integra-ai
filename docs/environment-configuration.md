@@ -52,6 +52,8 @@ Provision the same provider pair together. Do not mix credentials from different
 | `OPENAI_CHAT_MODEL` | Optional | Server configuration | Override for Ask AI chat. Defaults to `gpt-4o`. |
 | `OPENAI_EXTRACTION_MODEL` | Optional | Server configuration | Override for structured meeting/task extraction. Defaults to `gpt-4o-mini`. |
 | `MEDIA_ACCESS_SIGNING_SECRET` | Conditional | Server secret | Dedicated HMAC secret for signed recording/transcript media URLs. Falls back to `BETTER_AUTH_SECRET` outside production. |
+| `SHARE_LINK_SESSION_SECRET` | Optional | Server secret | HMAC secret for share-link passcode sessions; falls back to `BETTER_AUTH_SECRET` when unset. Use a distinct secret per environment. |
+| `TRUST_PROXY_HEADERS` | Optional | Server configuration | Default `false`. Enable only behind a trusted ingress that strips client-supplied forwarding headers, sets a verified client IP, and prevents direct origin access. Otherwise share recipients use one bucket per link. |
 | `WEBHOOK_ENCRYPTION_KEY` | Required in production | Server secret | Dedicated key used to encrypt outbound webhook subscription secrets. |
 | `NGROK_DOMAIN` | Optional | Server configuration | Static ngrok hostname for `npm run dev:webhook`; use a hostname only, without protocol, port, or path. |
 | `RESEND_API_KEY` | Conditional for email delivery | Server secret | Resend API key. When unset, email delivery may use the local console/test provider. |
@@ -242,6 +244,7 @@ Test/automation-only values:
 
 | Name | Requirement | Scope | Purpose |
 |---|---|---|---|
+| `SHARE_TEST_ORIGIN` | Required for share-link HTTP smoke tests | Test configuration | Origin of the local production build (for example, `http://localhost:3000`); do not set it for deployed environments. |
 | `TEST_DATABASE_URL` | Required for PostgreSQL tests | Server secret | Test database connection used by `src/modules/agents/__tests__/delete-agent.postgres.test.mjs`. It is intentionally not in `env.example`. |
 | `NEXT_TELEMETRY_DISABLED` | Optional CI setting | CI configuration | Disables Next.js telemetry in the CI build job. |
 | `POSTGRES_PASSWORD` and `POSTGRES_DB` | Workflow-internal | CI configuration | Hardcoded service-container settings in the agent-deletion test workflow. |
@@ -286,6 +289,7 @@ Never place these in a `NEXT_PUBLIC_*` variable:
 - Stream server secrets
 - `OPENAI_API_KEY`
 - `MEDIA_ACCESS_SIGNING_SECRET`
+- `SHARE_LINK_SESSION_SECRET`
 - `WEBHOOK_ENCRYPTION_KEY`
 - `RESEND_API_KEY`
 - `EMAIL_UNSUBSCRIBE_SECRET`

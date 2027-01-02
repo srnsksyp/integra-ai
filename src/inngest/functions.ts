@@ -56,6 +56,7 @@ import {
   fetchTranscriptText,
   parseTranscript,
 } from "@/modules/meetings/server/fetch-transcript";
+import { deleteExpiredShareRateLimits } from "@/modules/meetings/server/share-rate-limit";
 import { buildMeetingAgentInstructions } from "@/modules/meetings/utils/build-meeting-agent-instructions";
 import { summarizerInstructions } from "@/modules/meetings/utils/summary-instructions";
 import {
@@ -914,6 +915,15 @@ export const deliverWebhook = inngest.createFunction(
     }
 
     return result;
+  }
+);
+
+export const cleanupShareRateLimits = inngest.createFunction(
+  { id: "meetings/cleanup-share-rate-limits" },
+  { cron: "*/5 * * * *" },
+  async () => {
+    await deleteExpiredShareRateLimits(db);
+    return { cleaned: true };
   }
 );
 

@@ -100,6 +100,16 @@ import {
   buildMeetingWebhookIdempotencyKey,
   emitMeetingWebhookEvent,
 } from "@/modules/webhooks/server/emit";
+import {
+  createShareLinkInputSchema,
+  listShareLinksInputSchema,
+  revokeShareLinkInputSchema,
+} from "./share-links";
+import {
+  createOwnerShareLink,
+  listOwnerShareLinks,
+  revokeOwnerShareLink,
+} from "./share-links-service";
 
 const decisionItemSelection = {
   ...getTableColumns(meetingDecisionItems),
@@ -2114,6 +2124,24 @@ export const meetingsRouter = createTRPCRouter({
         mediaPolicy: resolveEffectiveMediaPolicy(mediaPolicy),
       };
     }),
+
+  createShareLink: protectedProcedure
+    .input(createShareLinkInputSchema)
+    .mutation(({ ctx, input }) =>
+      createOwnerShareLink(ctx.auth.user.id, input)
+    ),
+
+  listShareLinks: protectedProcedure
+    .input(listShareLinksInputSchema)
+    .query(({ ctx, input }) =>
+      listOwnerShareLinks(ctx.auth.user.id, input.meetingId)
+    ),
+
+  revokeShareLink: protectedProcedure
+    .input(revokeShareLinkInputSchema)
+    .mutation(({ ctx, input }) =>
+      revokeOwnerShareLink(ctx.auth.user.id, input)
+    ),
 
   getMany: protectedProcedure
     .input(meetingsGetManySchema)

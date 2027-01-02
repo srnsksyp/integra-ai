@@ -31,6 +31,7 @@ import { EmailNotificationPreferencesCard } from "../components/email-notificati
 import { PiiRedactionPreferencesCard } from "../components/pii-redaction-preferences-card";
 import { RetentionSettingsSection } from "@/modules/retention/ui/components/retention-settings-section";
 import { RiskAlertPreferencesCard } from "../components/risk-alert-preferences-card";
+import { SlackNotificationsCard } from "@/modules/settings/ui/components/slack-notifications-card";
 import { WebhookSettingsSection } from "@/modules/webhooks/ui/components/webhook-settings-section";
 
 export interface SessionRecord {
@@ -51,12 +52,14 @@ interface SettingsViewProps {
   };
   currentSessionToken: string;
   initialSessions: SessionRecord[];
+  initialSlackStatus?: string;
 }
 
 export const SettingsView = ({
   user,
   currentSessionToken,
   initialSessions,
+  initialSlackStatus,
 }: SettingsViewProps) => {
   const router = useRouter();
 
@@ -439,6 +442,8 @@ export const SettingsView = ({
 
       {/* Outbound Webhook Subscriptions */}
       <WebhookSettingsSection />
+
+      <SlackNotificationsCard initialSlackStatus={initialSlackStatus} />
     </div>
   );
 };

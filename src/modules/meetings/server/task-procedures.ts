@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, ne, sql } from "drizzle-orm";
+import { and, count, desc, eq, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { meetings, meetingTasks, meetingTaskSuggestions, meetingTaskAudit } from "@/db/schema";
@@ -10,9 +10,10 @@ import {
   buildTaskWebhookIdempotencyKey,
   emitTaskWebhookEvent,
 } from "@/modules/webhooks/server/emit";
+import { emitSlackLifecycleNotification } from "@/modules/notifications/server/slack-dispatch";
 
 async function ownedMeeting(id: string, actor: string) {
-  const [m] = await db.select({ id: meetings.id, summary: meetings.summary })
+  const [m] = await db.select({ id: meetings.id, name: meetings.name, summary: meetings.summary })
     .from(meetings).where(and(eq(meetings.id, id), eq(meetings.userId, actor)));
   if (!m) throw new TRPCError({ code: "NOT_FOUND" });
   return m;
@@ -163,8 +164,31 @@ export const meetingTasksRouter = createTRPCRouter({
   suggestFromSummary: protectedProcedure.input(z.object({ meetingId: z.string() })).mutation(async ({ ctx, input }) => {
     const m = await ownedMeeting(input.meetingId, ctx.auth.user.id);
     if (!m.summary) throw new TRPCError({ code: "BAD_REQUEST", message: "No meeting summary." });
-    try { await extractMeetingTasks(m.id, m.summary); }
+    let extractedCount = 0;
+    try { extractedCount = await extractMeetingTasks(m.id, m.summary); }
     catch { throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: "Extraction failed. Retry later." }); }
+    if (extractedCount > 0) {
+      const hash = summaryHash(m.summary);
+      const [pendingRow] = await db
+        .select({ value: count() })
+        .from(meetingTaskSuggestions)
+        .where(
+          and(
+            eq(meetingTaskSuggestions.meetingId, m.id),
+            eq(meetingTaskSuggestions.ownerId, ctx.auth.user.id),
+            eq(meetingTaskSuggestions.summaryHash, hash),
+            eq(meetingTaskSuggestions.status, "pending")
+          )
+        );
+      if (Number(pendingRow?.value ?? 0) > 0) {
+        await emitSlackLifecycleNotification({
+          eventType: "meeting.follow_up_tasks_generated",
+          userId: ctx.auth.user.id,
+          meetingId: m.id,
+          lifecycleKey: hash,
+        });
+      }
+    }
     return { ok: true };
   }),
 });

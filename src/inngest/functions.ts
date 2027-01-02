@@ -72,6 +72,7 @@ import {
   resolveRiskOwner,
 } from "@/modules/meetings/server/risk-detection";
 import { validateSummary } from "@/modules/meetings/utils/validate-summary";
+import { emitSlackLifecycleNotification } from "@/modules/notifications/server/slack-dispatch";
 
 const SUMMARY_TRANSCRIPT_TIMEOUT_MS = 30_000;
 
@@ -220,7 +221,7 @@ export const meetingsProcessing = inngest.createFunction(
         JSON.stringify(promptTranscript)
     );
 
-   const summaryText = validateSummary(output);
+    const summaryText = validateSummary(output);
     const completedMeeting = await step.run("save-summary", async () => {
       const [updated] = await db
         .update(meetings)
@@ -239,6 +240,16 @@ export const meetingsProcessing = inngest.createFunction(
     });
 
     if (completedMeeting) {
+      // Slack notification dispatch is isolated from meeting summary processing
+      // so any queueing failure cannot mark a completed meeting as failed.
+      await step.run("notify-meeting-completed", async () => {
+        return emitSlackLifecycleNotification({
+          eventType: "meeting.completed",
+          userId: completedMeeting.userId,
+          meetingId: completedMeeting.id,
+        });
+      });
+
       await step.run("emit-meeting-completed-webhook", async () => {
         await emitMeetingWebhookEvent({
           eventType: "meeting.completed",

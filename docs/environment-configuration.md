@@ -53,6 +53,12 @@ Provision the same provider pair together. Do not mix credentials from different
 | `OPENAI_EXTRACTION_MODEL` | Optional | Server configuration | Override for structured meeting/task extraction. Defaults to `gpt-4o-mini`. |
 | `MEDIA_ACCESS_SIGNING_SECRET` | Conditional | Server secret | Dedicated HMAC secret for signed recording/transcript media URLs. Falls back to `BETTER_AUTH_SECRET` outside production. |
 | `WEBHOOK_ENCRYPTION_KEY` | Required in production | Server secret | Dedicated key used to encrypt outbound webhook subscription secrets. |
+| `SLACK_ENCRYPTION_KEY` | Conditional (Required in production when Slack is used) | Server secret | Dedicated AES-256-GCM secret used to encrypt stored Slack webhook URLs and OAuth bot tokens. |
+| `SLACK_CREDENTIALS_ENCRYPTION_KEY` | Optional | Server secret | Legacy fallback alias for `SLACK_ENCRYPTION_KEY`. |
+| `SLACK_ENCRYPTION_KEY_PREVIOUS` | Optional | Server secret | Comma-separated retired Slack encryption keys accepted read-only during key rotation. |
+| `SLACK_OAUTH_STATE_SECRET` | Conditional (Required in production when Slack OAuth is used) | Server secret | Dedicated HMAC secret used to sign Slack OAuth `state` parameters. |
+| `SLACK_CLIENT_ID` | Conditional | Server configuration | Slack OAuth App client ID for the Slack channel-picker OAuth flow. |
+| `SLACK_CLIENT_SECRET` | Conditional | Server secret | Slack OAuth App client secret paired with `SLACK_CLIENT_ID`. |
 | `NGROK_DOMAIN` | Optional | Server configuration | Static ngrok hostname for `npm run dev:webhook`; use a hostname only, without protocol, port, or path. |
 | `RESEND_API_KEY` | Conditional for email delivery | Server secret | Resend API key. When unset, email delivery may use the local console/test provider. |
 | `EMAIL_FROM` | Conditional for email delivery | Server configuration | Verified sender address passed to Resend. Defaults to the application notifications address if left unset. |
@@ -165,6 +171,7 @@ The callback path is determined by `src/lib/auth.ts` and Better Auth:
 |---|---|
 | GitHub | `/api/auth/callback/github` |
 | Google | `/api/auth/callback/google` |
+| Slack | `/api/integrations/slack/callback` |
 
 For an origin `https://integra.example.com`, register:
 
@@ -287,6 +294,11 @@ Never place these in a `NEXT_PUBLIC_*` variable:
 - `OPENAI_API_KEY`
 - `MEDIA_ACCESS_SIGNING_SECRET`
 - `WEBHOOK_ENCRYPTION_KEY`
+- `SLACK_ENCRYPTION_KEY`
+- `SLACK_ENCRYPTION_KEY_PREVIOUS`
+- `SLACK_CREDENTIALS_ENCRYPTION_KEY`
+- `SLACK_OAUTH_STATE_SECRET`
+- `SLACK_CLIENT_SECRET`
 - `RESEND_API_KEY`
 - `EMAIL_UNSUBSCRIBE_SECRET`
 - `INNGEST_SIGNING_KEY`

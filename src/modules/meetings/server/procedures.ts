@@ -68,6 +68,7 @@ import {
   computeSpeakerAnalytics,
   UNKNOWN_SPEAKER_ID,
 } from "../utils/speaker-analytics";
+import { emitSlackLifecycleNotification } from "@/modules/notifications/server/slack-dispatch";
 import {
   buildDecisionItemUpdate,
   DECISION_ITEM_STATUSES,
@@ -237,7 +238,12 @@ export const meetingsRouter = createTRPCRouter({
       const recurrenceDay = Number(localParts.find((part) => part.type === "day")?.value);
       const [series] = await db.insert(meetingSeries).values({ userId: ctx.auth.user.id, agentId: input.agentId, name: input.name, agenda: input.agenda ?? null, recurrence: input.recurrence, recurrenceDay, startsAt: new Date(input.scheduledAt), timezone: input.timezone, endsAt: input.recurrenceEndsAt ? new Date(input.recurrenceEndsAt) : null }).returning();
       const initialKey = new Date(input.scheduledAt).toISOString();
-      await provisionMeeting({ id: `${series.id}:${initialKey}`, userId: ctx.auth.user.id, agentId: input.agentId, name: input.name, agenda: input.agenda, scheduledAt: new Date(input.scheduledAt), seriesId: series.id, occurrenceKey: initialKey, originalOccurrenceKey: initialKey });
+      const initialMeeting = await provisionMeeting({ id: `${series.id}:${initialKey}`, userId: ctx.auth.user.id, agentId: input.agentId, name: input.name, agenda: input.agenda, scheduledAt: new Date(input.scheduledAt), seriesId: series.id, occurrenceKey: initialKey, originalOccurrenceKey: initialKey });
+      await emitSlackLifecycleNotification({
+        eventType: "meeting.created",
+        userId: ctx.auth.user.id,
+        meetingId: initialMeeting.id,
+      });
       return series;
     }),
   getSeries: protectedProcedure.input(z.object({ id: z.string().min(1) })).query(async ({ ctx, input }) => {
@@ -280,6 +286,11 @@ export const meetingsRouter = createTRPCRouter({
   cancelOccurrence: protectedProcedure.input(z.object({ id: z.string().min(1) })).mutation(async ({ ctx, input }) => {
     const [meeting] = await db.update(meetings).set({ status: "cancelled", occurrenceModified: true, updatedAt: new Date() }).where(and(eq(meetings.id, input.id), eq(meetings.userId, ctx.auth.user.id), eq(meetings.status, "upcoming"))).returning();
     if (!meeting) throw new TRPCError({ code: "NOT_FOUND", message: "Upcoming occurrence not found" });
+    await emitSlackLifecycleNotification({
+      eventType: "meeting.cancelled",
+      userId: ctx.auth.user.id,
+      meetingId: meeting.id,
+    });
     return meeting;
   }),
   updateOccurrence: protectedProcedure.input(meetingsUpdateSchema).mutation(async ({ ctx, input }) => {
@@ -1538,6 +1549,12 @@ export const meetingsRouter = createTRPCRouter({
         }),
       });
 
+      await emitSlackLifecycleNotification({
+        eventType: "meeting.cancelled",
+        userId: ctx.auth.user.id,
+        meetingId: cancelledMeeting.id ?? input.id,
+      });
+
       return redactMeetingMediaFields(cancelledMeeting);
     }),
   remove: protectedProcedure
@@ -1631,6 +1648,11 @@ export const meetingsRouter = createTRPCRouter({
                 eventType: "meeting.cancelled",
                 meeting,
               }),
+            });
+            await emitSlackLifecycleNotification({
+              eventType: "meeting.cancelled",
+              userId: meeting.userId,
+              meetingId: meeting.id,
             });
           },
         },
@@ -1874,6 +1896,12 @@ export const meetingsRouter = createTRPCRouter({
             eventType: "meeting.created",
             meeting: createdMeeting,
           }),
+        });
+
+        await emitSlackLifecycleNotification({
+          eventType: "meeting.created",
+          userId: ctx.auth.user.id,
+          meetingId: createdMeeting.id ?? meetingId,
         });
 
         return redactMeetingMediaFields(createdMeeting);

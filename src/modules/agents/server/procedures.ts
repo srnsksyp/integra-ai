@@ -297,7 +297,13 @@ export const agentsRouter = createTRPCRouter({
       const data = await db
         .select({
           ...getTableColumns(agents),
-          meetingCount: db.$count(meetings, eq(agents.id, meetings.agentId)),
+          meetingCount: db.$count(
+            meetings,
+            and(
+              eq(agents.id, meetings.agentId),
+              eq(meetings.userId, ctx.auth.user.id)
+            )
+          ),
         })
         .from(agents)
         .where(

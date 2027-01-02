@@ -1540,7 +1540,8 @@ export const meetingsRouter = createTRPCRouter({
 
       return redactMeetingMediaFields(cancelledMeeting);
     }),
-  remove: protectedProcedure
+
+    remove: protectedProcedure
     .input(
       z.object({
         id: z.string().min(1),
@@ -1549,6 +1550,30 @@ export const meetingsRouter = createTRPCRouter({
       })
     )
     .mutation(async ({ ctx, input }) => {
+      const [existingMeeting] = await db
+        .select({ id: meetings.id, status: meetings.status })
+        .from(meetings)
+        .where(
+          and(eq(meetings.id, input.id), eq(meetings.userId, ctx.auth.user.id))
+        );
+
+      if (!existingMeeting) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Meeting not found",
+        });
+      }
+
+      if (
+        existingMeeting.status === "active" ||
+        existingMeeting.status === "processing"
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `This meeting cannot be deleted because its status is "${existingMeeting.status}"`,
+        });
+      }
+
       const { meeting, request } = await requestManualMeetingDeletion(
         createDrizzleManualDeletionDeps(),
         {
@@ -1566,6 +1591,7 @@ export const meetingsRouter = createTRPCRouter({
         const isLegalHold = Boolean(
           request.lastError?.toLowerCase().includes("legal hold")
         );
+
         throw new TRPCError({
           code: isLegalHold ? "PRECONDITION_FAILED" : "INTERNAL_SERVER_ERROR",
           message:

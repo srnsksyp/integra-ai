@@ -163,3 +163,34 @@ test("a new OAuth user can still sign up and sign in again", async (t) => {
   assert.equal(app.db.account.length, 1);
   assert.equal(app.db.session.length, 2);
 });
+
+test("repeated sign-in attempts are rate limited", async () => {
+  const db = { user: [], session: [], account: [], verification: [], rateLimit: [] };
+  const auth = betterAuth({
+    ...createAuthOptions({
+      database: memoryAdapter(db),
+      socialProviders: {},
+      send: async () => ({ ok: true, provider: "console" }),
+    }),
+    baseURL: BASE,
+    secret: "test-secret-that-is-at-least-32-characters",
+    logger: { disabled: true },
+  });
+  const statuses: number[] = [];
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const response = await auth.handler(
+      new Request(`${BASE}/api/auth/sign-in/email`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: BASE,
+          "x-forwarded-for": "203.0.113.7",
+        },
+        body: JSON.stringify({ email: VICTIM, password: PASSWORD }),
+      })
+    );
+    statuses.push(response.status);
+  }
+
+  assert.deepEqual(statuses, [401, 401, 401, 401, 401, 429]);
+});

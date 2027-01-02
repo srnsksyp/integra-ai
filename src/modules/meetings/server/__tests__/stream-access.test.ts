@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { syncCallMembers } from "../stream-access";
+import { meetingIdFromCallCid, syncCallMembers } from "../stream-access";
 
 test("call members are exactly the owner and the agent", async () => {
   const updates: unknown[] = [];
@@ -20,4 +20,12 @@ test("call members are exactly the owner and the agent", async () => {
     },
     { update_members: [{ user_id: "owner" }] },
   ]);
+});
+
+test("only default-type call IDs map to a meeting", () => {
+  assert.equal(meetingIdFromCallCid("default:abc"), "abc");
+  assert.equal(meetingIdFromCallCid("default:series:2027-01-01"), "series:2027-01-01");
+  for (const cid of ["livestream:abc", "default:", "abc", undefined]) {
+    assert.equal(meetingIdFromCallCid(cid), null);
+  }
 });

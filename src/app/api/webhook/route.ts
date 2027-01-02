@@ -35,6 +35,10 @@ import { streamChat } from "@/lib/stream-chat";
 import { shouldEndCallAfterParticipantLeft } from "@/modules/call/server/participant-left";
 import { fetchTranscriptText, parseTranscript } from "@/modules/meetings/server/fetch-transcript";
 import {
+  CHAT_CHANNEL_TYPE,
+  meetingIdFromCallCid,
+} from "@/modules/meetings/server/stream-access";
+import {
   resolveEffectiveMediaPolicy,
   validateProviderAssetUrl,
 } from "@/modules/meetings/server/media-access";
@@ -162,7 +166,7 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
 
   if (eventType === "call.session_started") {
     const event = payload as CallSessionStartedEvent;
-    const meetingId = event.call.custom?.meetingId;
+    const meetingId = meetingIdFromCallCid(event.call_cid);
 
     if (!meetingId) {
       return NextResponse.json({ error: "Missing meetingId" }, { status: 400 });
@@ -254,7 +258,7 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
     }
   } else if (eventType === "call.session_participant_left") {
     const event = payload as CallSessionParticipantLeftEvent;
-    const meetingId = event.call_cid.split(":")[1];
+    const meetingId = meetingIdFromCallCid(event.call_cid);
 
     if (!meetingId) {
       return NextResponse.json({ error: "Missing meetingId" }, { status: 400 });
@@ -283,7 +287,7 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
     }
   } else if (eventType === "call.session_ended") {
     const event = payload as CallEndedEvent;
-    const meetingId = event.call.custom?.meetingId;
+    const meetingId = meetingIdFromCallCid(event.call_cid);
 
     if (!meetingId) {
       return NextResponse.json({ error: "Missing meetingId" }, { status: 400 });
@@ -307,7 +311,7 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
     }
   } else if (eventType === "call.transcription_ready") {
     const event = payload as CallTranscriptionReadyEvent;
-    const meetingId = event.call_cid?.split(":")[1]?.trim();
+    const meetingId = meetingIdFromCallCid(event.call_cid);
 
     if (!meetingId) {
       return NextResponse.json({ error: "Missing meetingId" }, { status: 400 });
@@ -456,7 +460,7 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
     }
   } else if (eventType === "call.recording_ready") {
     const event = payload as CallRecordingReadyEvent;
-    const meetingId = event.call_cid?.split(":")[1]?.trim();
+    const meetingId = meetingIdFromCallCid(event.call_cid);
 
     if (!meetingId) {
       return NextResponse.json({ error: "Missing meetingId" }, { status: 400 });
@@ -507,6 +511,10 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
     const channelId = event.channel_id;
     const text = event.message?.text;
 
+    if (event.channel_type !== CHAT_CHANNEL_TYPE) {
+      return NextResponse.json({ status: "ok" });
+    }
+
     if (!userId || !channelId || !event.message || !text) {
       return NextResponse.json(
         { error: "Missing required field" },
@@ -521,6 +529,11 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
 
     if (!existingMeeting) {
       return NextResponse.json({ error: "Meeting not found" }, { status: 404 });
+    }
+    // Only the meeting owner may ask about it. Check this before reading the
+    // transcript or chat history, or calling OpenAI.
+    if (userId !== existingMeeting.userId) {
+      return NextResponse.json({ status: "skipped", reason: "not_allowed" });
     }
     if (existingMeeting.redactedAt) {
       return NextResponse.json({
@@ -631,7 +644,11 @@ async function handleEvent(payload: unknown, eventId: string, runEffect: RunEffe
       await channel.watch();
 
       const previousMessages = getAskAiHistory(
-        channel.state.messages,
+        channel.state.messages.filter(
+          (message) =>
+            message.user?.id === existingMeeting.userId ||
+            message.user?.id === existingAgent.id
+        ),
         event.message.id
       ).map<ChatCompletionMessageParam>((message) => ({
         role: message.user?.id === existingAgent.id ? "assistant" : "user",
